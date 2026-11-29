@@ -5,8 +5,8 @@ import {
   computeParticipantStanding,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js';
-import { sortResponses } from './firebase-sync.js';
+} from './quiz-store.js?v=4';
+import { sortResponses } from './firebase-sync.js?v=4';
 
 const USER_STORAGE_KEY = 'symposium_user_profile';
 const store = createQuizStore({ isAdmin: false });
@@ -369,11 +369,13 @@ function renderArenaView(state, currentQuestion) {
 
   if (isRoundConcealed) {
     mainBodyHtml = `
-      <div class="fade-in-slide" style="display:flex;flex-direction:column;align-items:center;text-align:center;max-width:36rem;margin:0 auto;width:100%;gap:1.5rem;">
+      <div class="fade-in-slide" style="display:flex;flex-direction:column;align-items:center;text-align:center;max-width:36rem;margin:0 auto;width:100%;gap:1.25rem;">
         <div class="academic-status-indicator">
           <span class="status-dot animate-ping"></span>
           <span class="font-label-md" style="color:var(--crimson);">ROUND STANDBY &bull; QUESTION CONCEALED</span>
         </div>
+
+        ${showStandbyRank ? renderParticipantRankCardHtml(standing) : ''}
 
         <div class="card" style="width:100%;padding:0 1.75rem 2rem;display:flex;flex-direction:column;align-items:center;gap:1.25rem;overflow:hidden;">
           <div class="hanging-lamp-wrap">
@@ -410,8 +412,6 @@ function renderArenaView(state, currentQuestion) {
               SCORE: ${activeParticipant?.score || 0} PTS
             </div>
           </div>
-
-          ${showStandbyRank ? renderParticipantRankCardHtml(standing) : ''}
         </div>
 
         <span class="font-label-sm" style="color:var(--ink-muted);display:flex;align-items:center;gap:0.5rem;">

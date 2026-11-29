@@ -1,5 +1,5 @@
 // Shared client-side quiz state manager for AL MURAFAQA live quiz (Vanilla JS)
-import { sounds } from './sound.js';
+import { sounds } from './sound.js?v=4';
 import {
   pushQuizStateToFirebase,
   subscribeToFirebaseQuizState,
@@ -8,7 +8,7 @@ import {
   clearAllParticipantsInFirebase,
   removeParticipantInFirebase,
   sortResponses,
-} from './firebase-sync.js';
+} from './firebase-sync.js?v=4';
 
 const STORAGE_KEY = 'symposium_quiz_state_v3';
 const BROADCAST_CHANNEL = 'symposium_quiz_channel_v3';

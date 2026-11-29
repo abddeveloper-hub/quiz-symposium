@@ -1,6 +1,6 @@
 // AL MURAFAQA live quiz — Admin Control Room Controller (Vanilla JS)
-import { createQuizStore, escapeHtml, renderTimerRingHtml } from './quiz-store.js';
-import { sortResponses } from './firebase-sync.js';
+import { createQuizStore, escapeHtml, renderTimerRingHtml } from './quiz-store.js?v=4';
+import { sortResponses } from './firebase-sync.js?v=4';
 
 const store = createQuizStore({ isAdmin: true });
 const PUBLIC_GITHUB_URL = 'https://abddeveloper-hub.github.io/quiz-symposium/';

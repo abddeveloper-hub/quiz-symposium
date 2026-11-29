@@ -7,7 +7,6 @@ import {
   registerParticipantInFirebase,
   clearAllParticipantsInFirebase,
   removeParticipantInFirebase,
-  clearResponsesInFirebase,
   sortResponses,
 } from './firebase-sync.js';
 
@@ -29,6 +28,7 @@ const defaultState = {
 
 const ADMIN_ACTIONS = new Set([
   'BROADCAST_QUESTION',
+  'LAUNCH_QUESTION',
   'UNLOCK_ROUND',
   'LOCK_ROUND',
   'REVEAL_ANSWER',
@@ -92,6 +92,37 @@ export function renderTimerRingHtml(remainingSeconds, totalSeconds, size = 92, s
   `;
 }
 
+/**
+ * Compute competition rank (1, 1, 3...) for a participant so ties share the top rank fairly.
+ */
+export function computeParticipantStanding(participants, participant) {
+  const list = Array.isArray(participants) ? participants.filter(Boolean) : [];
+  if (!participant) {
+    return { rank: 1, total: list.length, score: 0, tiedCount: 0, topScore: 0 };
+  }
+  const inList = list.some((p) => p.id === participant.id);
+  const roster = inList ? list : [...list, participant];
+  const myScore = participant.score || 0;
+  let strictlyAhead = 0;
+  let sameScore = 0;
+  let topScore = 0;
+
+  for (const p of roster) {
+    const s = p.score || 0;
+    if (s > topScore) topScore = s;
+    if (s > myScore) strictlyAhead += 1;
+    else if (s === myScore) sameScore += 1;
+  }
+
+  return {
+    rank: strictlyAhead + 1,
+    total: roster.length,
+    score: myScore,
+    tiedCount: sameScore,
+    topScore,
+  };
+}
+
 function deduplicateQuestions(questions) {
   if (!Array.isArray(questions)) return [];
   const map = new Map();
@@ -136,12 +167,27 @@ function reduceQuizAction(prev, action) {
       };
     }
 
+    case 'LAUNCH_QUESTION': {
+      if (prev.questions.length === 0) return prev;
+      const idx = Math.max(0, Math.min(action.payload.questionIndex, prev.questions.length - 1));
+      const q = prev.questions[idx];
+      return {
+        ...prev,
+        currentQuestionIndex: idx,
+        status: 'LIVE',
+        questionLaunchedAt: action.payload.timestamp,
+        remainingSeconds: q?.timerSeconds || 30,
+        responses: [],
+      };
+    }
+
     case 'UNLOCK_ROUND':
       return {
         ...prev,
         status: 'LIVE',
         questionLaunchedAt: action.payload.timestamp,
         remainingSeconds: action.payload.duration,
+        responses: prev.status === 'REVEALED' ? [] : prev.responses,
       };
 
     case 'LOCK_ROUND':
@@ -315,6 +361,7 @@ function playSoundForAction(action) {
       sounds.playClick();
       break;
     case 'UNLOCK_ROUND':
+    case 'LAUNCH_QUESTION':
     case 'PASS_REOPEN_ROUND':
       sounds.playUnlock();
       break;
@@ -397,6 +444,7 @@ export function createQuizStore({ isAdmin = false } = {}) {
   let cloudSynced = false;
 
   function applyAction(action) {
+    const wasRevealed = state.status === 'REVEALED';
     playSoundForAction(action);
     state = reduceQuizAction(state, action);
     syncTimer();
@@ -412,6 +460,8 @@ export function createQuizStore({ isAdmin = false } = {}) {
         syncScores: action.type === 'REVEAL_ANSWER' || action.type === 'RESET_ALL_SCORES',
         resetRound:
           action.type === 'BROADCAST_QUESTION' ||
+          action.type === 'LAUNCH_QUESTION' ||
+          (action.type === 'UNLOCK_ROUND' && wasRevealed) ||
           action.type === 'NEXT_QUESTION' ||
           action.type === 'RESET_ROUND' ||
           action.type === 'RESET_ALL_SCORES',
@@ -491,7 +541,19 @@ export function createQuizStore({ isAdmin = false } = {}) {
     },
     broadcastQuestion(questionIndex) {
       dispatch({ type: 'BROADCAST_QUESTION', payload: { questionIndex } });
-      clearResponsesInFirebase();
+    },
+    launchQuestion(questionIndex) {
+      dispatch({
+        type: 'LAUNCH_QUESTION',
+        payload: { questionIndex, timestamp: Date.now() },
+      });
+    },
+    launchNextQuestion() {
+      const nextIdx = Math.max(0, Math.min(state.currentQuestionIndex + 1, state.questions.length - 1));
+      dispatch({
+        type: 'LAUNCH_QUESTION',
+        payload: { questionIndex: nextIdx, timestamp: Date.now() },
+      });
     },
     unlockRound() {
       const q = getCurrentQuestion();
@@ -512,11 +574,9 @@ export function createQuizStore({ isAdmin = false } = {}) {
     },
     nextQuestion() {
       dispatch({ type: 'NEXT_QUESTION' });
-      clearResponsesInFirebase();
     },
     resetRound() {
       dispatch({ type: 'RESET_ROUND' });
-      clearResponsesInFirebase();
     },
     submitResponse(participantId, participantName, teamName, optionId, team, chestNo) {
       if (state.status !== 'LIVE') return;

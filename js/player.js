@@ -1,6 +1,11 @@
 // AL MURAFAQA live quiz — Player / Participant View Controller (Vanilla JS)
 import confetti from 'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/+esm';
-import { createQuizStore, escapeHtml, renderTimerRingHtml } from './quiz-store.js';
+import {
+  createQuizStore,
+  computeParticipantStanding,
+  escapeHtml,
+  renderTimerRingHtml,
+} from './quiz-store.js';
 import { sortResponses } from './firebase-sync.js';
 
 const USER_STORAGE_KEY = 'symposium_user_profile';
@@ -28,6 +33,7 @@ let isEditingProfile = false;
 let lastConfettiKey = '';
 let lastLayoutSignature = '';
 let hasReSyncedProfile = false;
+let hasCompletedQuestionInSession = false;
 
 try {
   const saved = localStorage.getItem(USER_STORAGE_KEY);
@@ -192,8 +198,77 @@ function renderRegistrationView(state) {
   });
 }
 
+function renderParticipantRankCardHtml(standing) {
+  const isTopThree = standing.topScore > 0 && standing.rank <= 3;
+  const medal =
+    standing.topScore > 0
+      ? standing.rank === 1
+        ? '🥇'
+        : standing.rank === 2
+        ? '🥈'
+        : standing.rank === 3
+        ? '🥉'
+        : `#${standing.rank}`
+      : `#${standing.rank}`;
+
+  const isLeader = standing.rank === 1 && standing.topScore > 0;
+  const cardBg = isLeader
+    ? 'linear-gradient(135deg,#fffbeb 0%,#FCF0D6 100%)'
+    : 'var(--cream-soft)';
+  const cardBorder = isLeader ? '#f59e0b' : 'var(--crimson)';
+  const badgeBg = isLeader ? '#f59e0b' : isTopThree ? 'var(--ink)' : 'var(--crimson)';
+  const badgeColor = isLeader ? '#000000' : '#ffffff';
+
+  const tiedOthers = Math.max(0, standing.tiedCount - 1);
+  let detailLine = '';
+  if (standing.topScore === 0) {
+    detailLine = `Score: ${standing.score} PTS &bull; No points awarded yet &bull; Next question coming up`;
+  } else if (tiedOthers > 0) {
+    detailLine = `Tied with ${tiedOthers} other ${tiedOthers === 1 ? 'contestant' : 'contestants'} at ${standing.score} PTS &bull; Waiting for next question`;
+  } else if (standing.rank === 1) {
+    detailLine = `Leading the scoreboard with ${standing.score} PTS! &bull; Waiting for next question`;
+  } else {
+    const gap = Math.max(0, standing.topScore - standing.score);
+    detailLine = `Total: ${standing.score} PTS &bull; Leader: ${standing.topScore} PTS (${gap} ${gap === 1 ? 'pt' : 'pts'} behind)`;
+  }
+
+  return `
+    <div id="player-rank-card" class="fade-in-slide" style="width:100%;padding:0.95rem 1.15rem;border-radius:0.65rem;border:1.5px solid ${cardBorder};background:${cardBg};display:flex;align-items:center;justify-content:space-between;gap:0.85rem;flex-wrap:wrap;text-align:left;box-shadow:0 6px 18px -6px rgba(180,0,35,0.12);">
+      <div style="display:flex;align-items:center;gap:0.85rem;min-width:0;">
+        <div class="font-serif" style="width:2.75rem;height:2.75rem;border-radius:0.5rem;background:${badgeBg};color:${badgeColor};display:flex;align-items:center;justify-content:center;font-weight:800;font-size:${standing.topScore > 0 && standing.rank <= 3 ? '1.35rem' : '1rem'};flex-shrink:0;">
+          ${medal}
+        </div>
+        <div style="min-width:0;">
+          <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+            <span class="font-label-sm" style="color:var(--crimson);font-weight:800;">YOUR CURRENT RANK</span>
+            ${
+              tiedOthers > 0
+                ? `<span style="font-size:10px;font-weight:700;padding:0.1rem 0.45rem;border-radius:9999px;background:var(--cream-chip);color:var(--crimson);border:1px solid #ebd0a2;">TIED</span>`
+                : ''
+            }
+          </div>
+          <div class="font-serif" style="font-size:1.15rem;font-weight:800;color:var(--ink);line-height:1.25;">
+            Rank #${standing.rank} <span style="font-size:0.85rem;font-weight:600;color:var(--ink-muted);">of ${standing.total}</span>
+          </div>
+          <div style="font-size:12px;color:var(--ink-muted);margin-top:0.15rem;">
+            ${detailLine}
+          </div>
+        </div>
+      </div>
+
+      <div style="text-align:right;padding:0.45rem 0.75rem;border-radius:0.45rem;background:#ffffff;border:1px solid var(--border);flex-shrink:0;">
+        <div class="font-serif" style="font-size:1.15rem;font-weight:800;color:var(--crimson);line-height:1;">
+          ${standing.score} PTS
+        </div>
+        <div class="font-label-sm" style="font-size:9px;color:var(--ink-light);margin-top:2px;">TOTAL SCORE</div>
+      </div>
+    </div>
+  `;
+}
+
 function renderArenaView(state, currentQuestion) {
   const activeParticipant = getActiveParticipant(state);
+  const standing = computeParticipantStanding(state.participants, activeParticipant);
   const existingResponse = activeParticipant
     ? state.responses.find((r) => r.participantId === activeParticipant.id)
     : undefined;
@@ -203,6 +278,20 @@ function renderArenaView(state, currentQuestion) {
   const isRevealed = state.status === 'REVEALED';
   const isCorrect = isRevealed && selectedOptionId === currentQuestion?.correctOptionId;
   const isWrong = isRevealed && isAnswered && selectedOptionId !== currentQuestion?.correctOptionId;
+
+  if (isRevealed) {
+    hasCompletedQuestionInSession = true;
+  } else if (
+    state.status === 'WAITING' &&
+    state.currentQuestionIndex === 0 &&
+    standing.topScore === 0 &&
+    state.responses.length === 0
+  ) {
+    hasCompletedQuestionInSession = false;
+  }
+
+  const showStandbyRank =
+    hasCompletedQuestionInSession || state.currentQuestionIndex > 0 || standing.topScore > 0;
 
   const confettiKey = isCorrect ? `${state.currentQuestionIndex}-${currentQuestion?.id}` : '';
   if (isCorrect && confettiKey && lastConfettiKey !== confettiKey) {
@@ -238,6 +327,11 @@ function renderArenaView(state, currentQuestion) {
     name: activeParticipant?.name,
     team: activeParticipant?.teamName,
     score: activeParticipant?.score || 0,
+    rank: standing.rank,
+    rankTotal: standing.total,
+    rankTied: standing.tiedCount,
+    topScore: standing.topScore,
+    standbyRank: showStandbyRank,
     sound: state.soundEnabled,
     status: state.status,
     launchedAt: state.questionLaunchedAt,
@@ -316,6 +410,8 @@ function renderArenaView(state, currentQuestion) {
               SCORE: ${activeParticipant?.score || 0} PTS
             </div>
           </div>
+
+          ${showStandbyRank ? renderParticipantRankCardHtml(standing) : ''}
         </div>
 
         <span class="font-label-sm" style="color:var(--ink-muted);display:flex;align-items:center;gap:0.5rem;">
@@ -490,6 +586,8 @@ function renderArenaView(state, currentQuestion) {
 
         ${bannerHtml}
 
+        ${isRevealed ? renderParticipantRankCardHtml(standing) : ''}
+
         <div class="options-grid ${gridClass}">
           ${optionsHtml}
         </div>
@@ -611,6 +709,7 @@ function render(state, currentQuestion) {
       currentUser = null;
       isEditingProfile = false;
       hasReSyncedProfile = false;
+      hasCompletedQuestionInSession = false;
       lastLayoutSignature = '';
     } else if (store.isCloudSynced() && !hasReSyncedProfile) {
       hasReSyncedProfile = true;

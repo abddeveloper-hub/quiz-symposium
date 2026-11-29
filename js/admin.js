@@ -482,17 +482,26 @@ function renderLiveTabHtml(state, currentQuestion) {
                   <span style="font-size:10px;padding:0.15rem 0.4rem;border-radius:0.25rem;background:#ffffff;color:var(--ink-muted);border:1px solid var(--border);font-weight:600;">
                     ${q.timerSeconds}s
                   </span>
+                  <button type="button" data-launch-idx="${idx}" class="btn-crimson" style="padding:0.2rem 0.45rem;font-size:10px;" title="Show and start Question #${idx + 1} live">
+                    Go Live
+                  </button>
                 </div>
               </div>
             `;
           })
           .join('')}</div>`;
 
+  const hasNextQuestion = state.currentQuestionIndex < state.questions.length - 1;
+  const showNextLaunchPrimary = state.status === 'REVEALED' && hasNextQuestion;
+  const nextQuestionNum = state.currentQuestionIndex + 2;
+
   const unlockLabel =
     state.questions.length === 0
       ? 'ADD A QUESTION FIRST'
       : state.status === 'LIVE'
       ? `QUIZ LIVE &bull; ${state.remainingSeconds}s LEFT`
+      : showNextLaunchPrimary
+      ? `REPLAY Q#${state.currentQuestionIndex + 1}`
       : '1. START / UNLOCK QUESTION';
 
   return `
@@ -505,10 +514,23 @@ function renderLiveTabHtml(state, currentQuestion) {
 
         <!-- 2. Simple Step-by-Step Controls -->
         <div class="admin-panel ambient-shadow" style="display:flex;flex-direction:column;gap:1rem;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;">
-            <button type="button" id="admin-btn-unlock" class="btn-crimson ${state.status === 'LIVE' ? 'animate-pulse' : ''}" style="flex:1;padding:0.9rem 1.25rem;font-size:0.95rem;" ${state.status === 'LIVE' || state.questions.length === 0 ? 'disabled' : ''}>
-              ${ICONS.play} <span id="admin-unlock-label">${unlockLabel}</span>
-            </button>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
+            ${
+              showNextLaunchPrimary
+                ? `
+                  <button type="button" id="admin-btn-next-launch" class="btn-crimson" style="flex:1;min-width:210px;padding:0.9rem 1.25rem;font-size:0.95rem;">
+                    ${ICONS.play} <span>SHOW &amp; START QUESTION #${nextQuestionNum} LIVE</span>
+                  </button>
+                  <button type="button" id="admin-btn-unlock" class="btn-outline" style="padding:0.85rem 0.9rem;font-size:12px;">
+                    <span id="admin-unlock-label">${unlockLabel}</span>
+                  </button>
+                `
+                : `
+                  <button type="button" id="admin-btn-unlock" class="btn-crimson ${state.status === 'LIVE' ? 'animate-pulse' : ''}" style="flex:1;padding:0.9rem 1.25rem;font-size:0.95rem;" ${state.status === 'LIVE' || state.questions.length === 0 ? 'disabled' : ''}>
+                    ${ICONS.play} <span id="admin-unlock-label">${unlockLabel}</span>
+                  </button>
+                `
+            }
             <div id="admin-timer-slot">
               ${renderTimerRingHtml(state.remainingSeconds, currentQuestion?.timerSeconds || 30, 64, 6)}
             </div>
@@ -521,7 +543,7 @@ function renderLiveTabHtml(state, currentQuestion) {
             <button type="button" id="admin-btn-reveal" class="btn-success" style="padding:0.65rem 0.75rem;font-size:12px;" ${state.status === 'REVEALED' || state.questions.length === 0 ? 'disabled' : ''}>
               ${ICONS.eye} <span>3. Reveal Answer</span>
             </button>
-            <button type="button" id="admin-btn-next" class="btn-soft" style="padding:0.65rem 0.75rem;font-size:12px;" ${state.currentQuestionIndex >= state.questions.length - 1 ? 'disabled' : ''}>
+            <button type="button" id="admin-btn-next" class="btn-soft" style="padding:0.65rem 0.75rem;font-size:12px;" ${!hasNextQuestion ? 'disabled' : ''}>
               <span>4. Next Question</span> ${ICONS.next}
             </button>
           </div>
@@ -863,6 +885,7 @@ function render(state, currentQuestion) {
   });
 
   document.getElementById('admin-btn-unlock')?.addEventListener('click', () => store.unlockRound());
+  document.getElementById('admin-btn-next-launch')?.addEventListener('click', () => store.launchNextQuestion());
   document.getElementById('admin-btn-lock')?.addEventListener('click', () => store.lockRound());
   document.getElementById('admin-btn-reveal')?.addEventListener('click', () => store.revealAnswer());
   document.getElementById('admin-btn-next')?.addEventListener('click', () => store.nextQuestion());
@@ -904,6 +927,13 @@ function render(state, currentQuestion) {
     btn.addEventListener('click', () => {
       const idx = Number(btn.getAttribute('data-broadcast-idx'));
       store.broadcastQuestion(idx);
+    });
+  });
+
+  document.querySelectorAll('[data-launch-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-launch-idx'));
+      store.launchQuestion(idx);
     });
   });
 

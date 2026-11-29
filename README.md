@@ -1,36 +1,27 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# AL MURAFAQA live quiz
 
-## Getting Started
+A lightweight real-time quiz competition platform built with pure **HTML, CSS, and Vanilla JavaScript**, powered by Firebase Realtime Database & Firestore for multi-device synchronization.
 
-First, run the development server:
+## Structure
+- `index.html` — Player / Participant Arena
+- `admin/index.html` — Simplified Admin Control Room (displays official correct answers for admins only)
+- `scores/index.html` — Public Live Scoreboard & Podium Stage Display (read-only)
+- `css/styles.css` — `#B40023` Crimson & `#FCF0D6` Warm Cream theme
+- `js/player.js` — Participant terminal UI & logic
+- `js/admin.js` — Admin control deck & question manager
+- `js/scoreboard.js` — Public live scoreboard & podium renderer
+- `js/quiz-store.js` — Shared state engine (`localStorage`, `BroadcastChannel`, timer, Firebase sync)
+- `js/firebase-sync.js` — Firebase Realtime Database & Firestore connector
+- `js/sound.js` — Procedural Web Audio synthesizer
+
+## Run Locally
+Serve the folder with any static HTTP server (required for ES modules), for example:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+python -m http.server 3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Then open:
+- **Player View:** `http://localhost:3000`
+- **Public Live Scoreboard:** `http://localhost:3000/scores/`
+- **Admin Control Room:** `http://localhost:3000/admin/`

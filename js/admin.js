@@ -2,10 +2,11 @@
 import {
   createQuizStore,
   computeRoundAwards,
+  computeFinaleRevealState,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=5';
-import { sortResponses } from './firebase-sync.js?v=5';
+} from './quiz-store.js?v=6';
+import { sortResponses } from './firebase-sync.js?v=6';
 
 const store = createQuizStore({ isAdmin: true });
 const PUBLIC_GITHUB_URL = 'https://abddeveloper-hub.github.io/quiz-symposium/';
@@ -47,6 +48,7 @@ let showQrModal = false;
 let isPublicMode = true;
 let customIp = '10.254.84.8';
 let toastTimer = null;
+let finaleTimer = null;
 let lastRenderKey = '';
 
 // Local editable draft state for Question Form so live sync ticks don't clear typed text
@@ -472,7 +474,7 @@ function renderLiveTabHtml(state, currentQuestion) {
                       <span>${escapeHtml(p.name)}</span>
                       ${responded ? '<span style="width:7px;height:7px;border-radius:9999px;background:var(--success);display:inline-block;" title="Answered"></span>' : ''}
                     </div>
-                    <span style="font-size:10px;color:var(--ink-muted);">${escapeHtml(p.teamName)}</span>
+                    <span style="font-size:10px;color:var(--ink-muted);">${escapeHtml(p.teamName)} &bull; <strong style="color:var(--success);">${p.correctCount || 0}/${state.questions.length} correct</strong></span>
                   </div>
                 </div>
                 <div style="display:flex;align-items:center;gap:0.65rem;flex-shrink:0;">
@@ -519,6 +521,9 @@ function renderLiveTabHtml(state, currentQuestion) {
 
   const hasNextQuestion = state.currentQuestionIndex < state.questions.length - 1;
   const showNextLaunchPrimary = state.status === 'REVEALED' && hasNextQuestion;
+  const isFinaleReady = !hasNextQuestion && state.status === 'REVEALED' && state.questions.length > 0;
+  const finalePublished = Boolean(state.finale?.isPublished);
+  const finaleView = finalePublished ? computeFinaleRevealState(state.finale, state.participants) : null;
   const nextQuestionNum = state.currentQuestionIndex + 2;
 
   const unlockLabel =
@@ -526,9 +531,36 @@ function renderLiveTabHtml(state, currentQuestion) {
       ? 'ADD A QUESTION FIRST'
       : state.status === 'LIVE'
       ? `QUIZ LIVE &bull; ${state.remainingSeconds}s LEFT`
-      : showNextLaunchPrimary
+      : showNextLaunchPrimary || isFinaleReady
       ? `REPLAY Q#${state.currentQuestionIndex + 1}`
       : '1. START / UNLOCK QUESTION';
+
+  const finaleBannerHtml = finalePublished && finaleView
+    ? `
+      <div style="padding:0.9rem 1rem;border-radius:0.5rem;border:1.5px solid #f59e0b;background:linear-gradient(135deg,#fffbeb 0%,#FCF0D6 100%);display:flex;flex-direction:column;gap:0.65rem;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:0.5rem;">
+            <span style="padding:0.2rem 0.55rem;border-radius:9999px;background:var(--crimson);color:#ffffff;font-size:10px;font-weight:800;letter-spacing:0.05em;">🏆 PUBLIC FINALE LIVE</span>
+            <span style="font-size:12px;font-weight:700;color:var(--ink);">
+              ${finaleView.isComplete ? `All ${finaleView.total} Results Revealed (Last → 1st)` : `Revealing Last → 1st: ${finaleView.revealedCount} / ${finaleView.total}`}
+            </span>
+          </div>
+          <a href="../scores/" target="_blank" rel="noopener noreferrer" style="font-size:11px;font-weight:700;color:var(--crimson);text-decoration:underline;">Open Scoreboard</a>
+        </div>
+        <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+          <button type="button" id="admin-btn-finale-reveal-all" class="btn-success" style="padding:0.45rem 0.8rem;font-size:11px;" ${finaleView.isComplete ? 'disabled' : ''}>
+            Reveal All Now
+          </button>
+          <button type="button" id="admin-btn-finale-replay" class="btn-outline" style="padding:0.45rem 0.8rem;font-size:11px;">
+            Replay Animation (Last → 1st)
+          </button>
+          <button type="button" id="admin-btn-finale-hide" class="btn-neutral" style="padding:0.45rem 0.8rem;font-size:11px;">
+            Hide Final Results
+          </button>
+        </div>
+      </div>
+    `
+    : '';
 
   return `
     <div class="admin-grid">
@@ -540,9 +572,19 @@ function renderLiveTabHtml(state, currentQuestion) {
 
         <!-- 2. Simple Step-by-Step Controls -->
         <div class="admin-panel ambient-shadow" style="display:flex;flex-direction:column;gap:1rem;">
+          ${finaleBannerHtml}
           <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
             ${
-              showNextLaunchPrimary
+              isFinaleReady && !finalePublished
+                ? `
+                  <button type="button" id="admin-btn-show-finale" class="btn-crimson" style="flex:1;min-width:220px;padding:0.9rem 1.25rem;font-size:0.95rem;">
+                    <span>🏆 SHOW FINAL RESULTS TO PUBLIC (LAST → 1ST)</span>
+                  </button>
+                  <button type="button" id="admin-btn-unlock" class="btn-outline" style="padding:0.85rem 0.9rem;font-size:12px;">
+                    <span id="admin-unlock-label">${unlockLabel}</span>
+                  </button>
+                `
+                : showNextLaunchPrimary
                 ? `
                   <button type="button" id="admin-btn-next-launch" class="btn-crimson" style="flex:1;min-width:210px;padding:0.9rem 1.25rem;font-size:0.95rem;">
                     ${ICONS.play} <span>SHOW &amp; START QUESTION #${nextQuestionNum} LIVE</span>
@@ -593,6 +635,11 @@ function renderLiveTabHtml(state, currentQuestion) {
               <button type="button" id="admin-btn-speed-bonus" style="border:1px solid ${speedBonusEnabled ? 'var(--success)' : 'var(--border)'};background:${speedBonusEnabled ? 'var(--success-bg)' : '#ffffff'};color:${speedBonusEnabled ? 'var(--success)' : 'var(--ink-muted)'};font-weight:700;cursor:pointer;border-radius:0.25rem;padding:0.2rem 0.5rem;">
                 Speed Bonus: ${speedBonusEnabled ? 'ON' : 'OFF'}
               </button>
+              ${
+                state.questions.length > 0 && !finalePublished
+                  ? `<button type="button" id="admin-btn-show-finale-footer" style="border:1px solid #f59e0b;background:var(--gold-bg);color:#92400e;font-weight:700;cursor:pointer;border-radius:0.25rem;padding:0.2rem 0.55rem;">🏆 Show Final Results</button>`
+                  : ''
+              }
             </div>
 
             <div style="display:flex;align-items:center;gap:0.9rem;">
@@ -797,7 +844,36 @@ function renderModalsHtml() {
   return html;
 }
 
+function syncAdminFinaleTimer(state) {
+  const view = state.finale?.isPublished
+    ? computeFinaleRevealState(state.finale, state.participants)
+    : null;
+  if (view && view.isPublished && !view.isComplete) {
+    if (!finaleTimer) {
+      finaleTimer = setInterval(() => {
+        const s = store.getState();
+        const v = s.finale?.isPublished
+          ? computeFinaleRevealState(s.finale, s.participants)
+          : null;
+        if (!v || !v.isPublished || v.isComplete) {
+          clearInterval(finaleTimer);
+          finaleTimer = null;
+        }
+        render(s, store.getCurrentQuestion());
+      }, 300);
+    }
+  } else if (finaleTimer) {
+    clearInterval(finaleTimer);
+    finaleTimer = null;
+  }
+}
+
 function render(state, currentQuestion) {
+  syncAdminFinaleTimer(state);
+  const finaleView = state.finale?.isPublished
+    ? computeFinaleRevealState(state.finale, state.participants)
+    : null;
+
   const renderKey = JSON.stringify({
     tab: activeTab,
     filter: responseFilter,
@@ -808,6 +884,10 @@ function render(state, currentQuestion) {
     ip: customIp,
     sound: state.soundEnabled,
     speedBonus: state.speedBonusEnabled !== false,
+    finalePub: Boolean(state.finale?.isPublished),
+    finaleRev: finaleView?.revealedCount || 0,
+    finaleDone: Boolean(finaleView?.isComplete),
+    finaleStarted: state.finale?.startedAt || null,
     status: state.status,
     qIdx: state.currentQuestionIndex,
     questions: state.questions,
@@ -926,6 +1006,17 @@ function render(state, currentQuestion) {
   document.getElementById('admin-btn-reopen')?.addEventListener('click', () => store.passAndReopenRound());
   document.getElementById('admin-btn-reset-q')?.addEventListener('click', () => store.resetRound());
   document.getElementById('admin-btn-speed-bonus')?.addEventListener('click', () => store.toggleSpeedBonus());
+  document.getElementById('admin-btn-show-finale')?.addEventListener('click', () => {
+    store.showFinaleToPublic();
+    showToast('Final results published to Public Scoreboard & Players!');
+  });
+  document.getElementById('admin-btn-show-finale-footer')?.addEventListener('click', () => {
+    store.showFinaleToPublic();
+    showToast('Final results published to Public Scoreboard & Players!');
+  });
+  document.getElementById('admin-btn-finale-reveal-all')?.addEventListener('click', () => store.revealAllFinale());
+  document.getElementById('admin-btn-finale-replay')?.addEventListener('click', () => store.showFinaleToPublic());
+  document.getElementById('admin-btn-finale-hide')?.addEventListener('click', () => store.hideFinale());
   document.getElementById('admin-btn-reset-scores')?.addEventListener('click', () => {
     store.resetAllScores();
     showToast('All scores reset to 0!');

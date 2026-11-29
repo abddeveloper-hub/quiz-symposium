@@ -1,5 +1,5 @@
 // Shared client-side quiz state manager for AL MURAFAQA live quiz (Vanilla JS)
-import { sounds } from './sound.js?v=5';
+import { sounds } from './sound.js?v=6';
 import {
   pushQuizStateToFirebase,
   subscribeToFirebaseQuizState,
@@ -8,7 +8,7 @@ import {
   clearAllParticipantsInFirebase,
   removeParticipantInFirebase,
   sortResponses,
-} from './firebase-sync.js?v=5';
+} from './firebase-sync.js?v=6';
 
 const STORAGE_KEY = 'symposium_quiz_state_v3';
 const BROADCAST_CHANNEL = 'symposium_quiz_channel_v3';
@@ -65,6 +65,7 @@ const defaultState = {
   participants: [],
   soundEnabled: true,
   speedBonusEnabled: true,
+  finale: null,
   clearedAt: null,
   kickedPlayers: {},
 };
@@ -82,6 +83,9 @@ const ADMIN_ACTIONS = new Set([
   'UPDATE_QUESTION',
   'DELETE_QUESTION',
   'TOGGLE_SPEED_BONUS',
+  'SHOW_FINALE',
+  'REVEAL_ALL_FINALE',
+  'HIDE_FINALE',
   'RESET_ALL_SCORES',
   'CLEAR_ALL_PARTICIPANTS',
   'REMOVE_PARTICIPANT',
@@ -167,6 +171,208 @@ export function computeParticipantStanding(participants, participant) {
   };
 }
 
+export function computeFinaleStepMs(totalCount) {
+  if (totalCount <= 6) return 1200;
+  if (totalCount <= 12) return 850;
+  return Math.max(350, Math.floor(10000 / totalCount));
+}
+
+export function sortParticipantsForFinale(participants) {
+  const list = Array.isArray(participants) ? participants.filter(Boolean) : [];
+  const sorted = [...list].sort((a, b) => {
+    const scoreDiff = (b.score || 0) - (a.score || 0);
+    if (scoreDiff !== 0) return scoreDiff;
+    const correctDiff = (b.correctCount || 0) - (a.correctCount || 0);
+    if (correctDiff !== 0) return correctDiff;
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  });
+
+  return sorted.map((p) => {
+    const standing = computeParticipantStanding(sorted, p);
+    return {
+      participant: p,
+      rank: standing.rank,
+      tiedCount: standing.tiedCount,
+      score: p.score || 0,
+      correctCount: p.correctCount || 0,
+    };
+  });
+}
+
+/**
+ * Computes progressive reverse-order (last -> 1st) Finale reveal state synced from finale.startedAt.
+ */
+export function computeFinaleRevealState(finale, participants, nowMs = Date.now()) {
+  const sorted = sortParticipantsForFinale(participants);
+  const total = sorted.length;
+  if (!finale || !finale.isPublished) {
+    return {
+      isPublished: false,
+      sorted,
+      displayRows: [],
+      revealedCount: 0,
+      total,
+      isComplete: false,
+      latestRevealedId: null,
+      latestRevealedRank: null,
+    };
+  }
+
+  if (total === 0) {
+    return {
+      isPublished: true,
+      sorted: [],
+      displayRows: [],
+      revealedCount: 0,
+      total: 0,
+      isComplete: true,
+      latestRevealedId: null,
+      latestRevealedRank: null,
+    };
+  }
+
+  const lastToFirst = [...sorted].reverse();
+  const stepMs = finale.stepMs || computeFinaleStepMs(total);
+  const elapsed = Math.max(0, nowMs - (finale.startedAt || nowMs));
+  const revealedCount = finale.revealAll
+    ? total
+    : Math.min(total, Math.floor(elapsed / stepMs) + 1);
+
+  const revealedSlice = lastToFirst.slice(0, revealedCount);
+  const displayRows = [...revealedSlice].reverse();
+  const latestEntry = revealedCount > 0 ? lastToFirst[revealedCount - 1] : null;
+
+  return {
+    isPublished: true,
+    sorted,
+    displayRows,
+    revealedCount,
+    total,
+    isComplete: revealedCount >= total,
+    latestRevealedId: latestEntry ? latestEntry.participant.id : null,
+    latestRevealedRank: latestEntry ? latestEntry.rank : null,
+  };
+}
+
+export function renderFinaleResultsListHtml(
+  finaleView,
+  totalQuestions,
+  { highlightParticipantId = null, latestAnimateId = null } = {}
+) {
+  if (!finaleView.isPublished) return '';
+  if (finaleView.total === 0) {
+    return `
+      <div class="card" style="padding:2rem;text-align:center;color:var(--ink-muted);">
+        No contestants registered in this session yet.
+      </div>
+    `;
+  }
+
+  const safeTotalQ = Math.max(0, Number(totalQuestions) || 0);
+
+  return `
+    <div class="finale-stage-list">
+      ${finaleView.displayRows
+        .map((entry) => {
+          const p = entry.participant;
+          const isFirst = entry.rank === 1 && (finaleView.sorted[0]?.score || 0) > 0;
+          const isSecond = entry.rank === 2 && (finaleView.sorted[0]?.score || 0) > 0;
+          const isThird = entry.rank === 3 && (finaleView.sorted[0]?.score || 0) > 0;
+          const isSelf = highlightParticipantId && p.id === highlightParticipantId;
+          const isNewlyRevealed = latestAnimateId && p.id === latestAnimateId;
+
+          const rankClass = isFirst
+            ? 'finale-rank-1'
+            : isSecond
+            ? 'finale-rank-2'
+            : isThird
+            ? 'finale-rank-3'
+            : '';
+          const selfClass = isSelf ? 'finale-is-self' : '';
+          const animClass = isNewlyRevealed
+            ? isFirst
+              ? 'finale-champion-enter'
+              : 'finale-row-enter'
+            : '';
+
+          const medalLabel = isFirst
+            ? '🥇'
+            : isSecond
+            ? '🥈'
+            : isThird
+            ? '🥉'
+            : `#${entry.rank}`;
+          const badgeBg = isFirst
+            ? 'linear-gradient(135deg,#f59e0b,#d97706)'
+            : isSecond
+            ? '#334155'
+            : isThird
+            ? '#92400e'
+            : 'var(--cream)';
+          const badgeColor = isFirst ? '#000000' : isSecond || isThird ? '#ffffff' : 'var(--crimson)';
+          const accuracyPct =
+            safeTotalQ > 0 ? Math.min(100, Math.round((entry.correctCount / safeTotalQ) * 100)) : 0;
+
+          return `
+            <div class="finale-row ${rankClass} ${selfClass} ${animClass}" data-finale-pid="${escapeHtml(p.id)}">
+              <div style="display:flex;align-items:center;gap:0.85rem;min-width:0;flex:1;">
+                <div class="font-serif" style="width:2.75rem;height:2.75rem;border-radius:0.5rem;background:${badgeBg};color:${badgeColor};border:1px solid ${isFirst ? '#f59e0b' : 'var(--border)'};display:flex;align-items:center;justify-content:center;font-weight:800;font-size:${isFirst || isSecond || isThird ? '1.35rem' : '1rem'};flex-shrink:0;">
+                  ${medalLabel}
+                </div>
+                <div style="min-width:0;">
+                  <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+                    <span class="font-serif" style="font-size:${isFirst ? '1.2rem' : '1.02rem'};font-weight:800;color:var(--ink);">
+                      ${escapeHtml(p.name)}
+                    </span>
+                    ${
+                      isFirst
+                        ? `<span style="font-size:10px;font-weight:800;padding:0.15rem 0.5rem;border-radius:9999px;background:#f59e0b;color:#000000;text-transform:uppercase;letter-spacing:0.05em;">CHAMPION</span>`
+                        : ''
+                    }
+                    ${
+                      entry.tiedCount > 1
+                        ? `<span style="font-size:10px;font-weight:700;padding:0.12rem 0.45rem;border-radius:9999px;background:var(--cream-chip);color:var(--crimson);border:1px solid #ebd0a2;">TIED #${entry.rank}</span>`
+                        : ''
+                    }
+                    ${
+                      isSelf
+                        ? `<span style="font-size:10px;font-weight:800;padding:0.12rem 0.45rem;border-radius:9999px;background:var(--crimson);color:#ffffff;">YOU</span>`
+                        : ''
+                    }
+                  </div>
+                  <div style="font-size:11px;color:var(--ink-muted);margin-top:2px;">
+                    ${escapeHtml(p.teamName)}
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+                <div style="padding:0.35rem 0.7rem;border-radius:0.45rem;background:var(--success-bg);border:1px solid rgba(21,128,61,0.3);color:#14532d;text-align:center;">
+                  <div style="font-size:12px;font-weight:800;">
+                    ✓ ${entry.correctCount}${safeTotalQ > 0 ? ` / ${safeTotalQ}` : ''} Correct
+                  </div>
+                  ${
+                    safeTotalQ > 0
+                      ? `<div style="font-size:10px;opacity:0.85;">${accuracyPct}% accuracy</div>`
+                      : ''
+                  }
+                </div>
+
+                <div style="text-align:right;min-width:4.5rem;">
+                  <div class="font-serif" style="font-size:${isFirst ? '1.5rem' : '1.25rem'};font-weight:800;color:var(--crimson);line-height:1;">
+                    ${entry.score}
+                  </div>
+                  <div class="font-label-sm" style="font-size:9px;color:var(--ink-muted);margin-top:2px;">POINTS</div>
+                </div>
+              </div>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
 function deduplicateQuestions(questions) {
   if (!Array.isArray(questions)) return [];
   const map = new Map();
@@ -208,6 +414,7 @@ function reduceQuizAction(prev, action) {
         questionLaunchedAt: null,
         remainingSeconds: q?.timerSeconds || 30,
         responses: [],
+        finale: null,
       };
     }
 
@@ -222,6 +429,7 @@ function reduceQuizAction(prev, action) {
         questionLaunchedAt: action.payload.timestamp,
         remainingSeconds: q?.timerSeconds || 30,
         responses: [],
+        finale: null,
       };
     }
 
@@ -232,6 +440,7 @@ function reduceQuizAction(prev, action) {
         questionLaunchedAt: action.payload.timestamp,
         remainingSeconds: action.payload.duration,
         responses: prev.status === 'REVEALED' ? [] : prev.responses,
+        finale: null,
       };
 
     case 'LOCK_ROUND':
@@ -240,12 +449,24 @@ function reduceQuizAction(prev, action) {
     case 'REVEAL_ANSWER': {
       if (prev.status === 'REVEALED') return prev;
       const currentQ = prev.questions[prev.currentQuestionIndex];
+      const qKey = currentQ?.id || `idx-${prev.currentQuestionIndex}`;
       const useSpeedBonus = prev.speedBonusEnabled !== false;
       const updatedResponses = computeRoundAwards(currentQ, prev.responses, useSpeedBonus);
-      const awardByParticipant = new Map(updatedResponses.map((r) => [r.participantId, r.pointsAwarded]));
+      const respByParticipant = new Map(updatedResponses.map((r) => [r.participantId, r]));
       const updatedParticipants = prev.participants.map((p) => {
-        const earned = awardByParticipant.get(p.id) || 0;
-        return earned > 0 ? { ...p, score: (p.score || 0) + earned } : p;
+        const resp = respByParticipant.get(p.id);
+        const earned = resp?.pointsAwarded || 0;
+        const nextCorrectQuestions = { ...(p.correctQuestions || {}) };
+        if (resp) {
+          if (resp.isCorrect) nextCorrectQuestions[qKey] = true;
+          else delete nextCorrectQuestions[qKey];
+        }
+        return {
+          ...p,
+          score: (p.score || 0) + earned,
+          correctQuestions: nextCorrectQuestions,
+          correctCount: Object.keys(nextCorrectQuestions).length,
+        };
       });
       return {
         ...prev,
@@ -273,6 +494,7 @@ function reduceQuizAction(prev, action) {
         questionLaunchedAt: null,
         remainingSeconds: nextQ?.timerSeconds || 30,
         responses: [],
+        finale: null,
       };
     }
 
@@ -333,13 +555,49 @@ function reduceQuizAction(prev, action) {
     case 'TOGGLE_SPEED_BONUS':
       return { ...prev, speedBonusEnabled: !(prev.speedBonusEnabled ?? true) };
 
+    case 'SHOW_FINALE':
+      return {
+        ...prev,
+        finale: {
+          isPublished: true,
+          startedAt: action.payload?.startedAt || Date.now(),
+          stepMs: action.payload?.stepMs || computeFinaleStepMs(prev.participants.length),
+          revealAll: false,
+        },
+      };
+
+    case 'REVEAL_ALL_FINALE':
+      return {
+        ...prev,
+        finale: prev.finale
+          ? { ...prev.finale, isPublished: true, revealAll: true }
+          : {
+              isPublished: true,
+              startedAt: Date.now(),
+              stepMs: computeFinaleStepMs(prev.participants.length),
+              revealAll: true,
+            },
+      };
+
+    case 'HIDE_FINALE':
+      return {
+        ...prev,
+        finale: null,
+      };
+
     case 'RESET_ALL_SCORES': {
-      const resetP = prev.participants.map((p) => ({ ...p, score: 0 }));
+      const resetP = prev.participants.map((p) => ({
+        ...p,
+        score: 0,
+        correctCount: 0,
+        correctQuestions: {},
+      }));
       return {
         ...prev,
         participants: resetP,
         responses: [],
         status: 'WAITING',
+        finale: null,
       };
     }
 
@@ -350,6 +608,7 @@ function reduceQuizAction(prev, action) {
         responses: [],
         status: 'WAITING',
         questionLaunchedAt: null,
+        finale: null,
         clearedAt: action.payload?.clearedAt || Date.now(),
         kickedPlayers: {},
       };
@@ -410,6 +669,8 @@ function playSoundForAction(action) {
       sounds.playPenalty();
       break;
     case 'REVEAL_ANSWER':
+    case 'SHOW_FINALE':
+    case 'REVEAL_ALL_FINALE':
       sounds.playAward();
       break;
     default:
@@ -556,6 +817,7 @@ export function createQuizStore({ isAdmin = false } = {}) {
         responses: cloudState.responses !== undefined ? sortResponses(cloudState.responses) : state.responses,
         participants: cloudState.participants !== undefined ? cloudState.participants : state.participants,
         clearedAt: cloudState.clearedAt !== undefined ? cloudState.clearedAt : state.clearedAt,
+        finale: cloudState.finale !== undefined ? cloudState.finale : state.finale,
         speedBonusEnabled:
           cloudState.speedBonusEnabled !== undefined ? cloudState.speedBonusEnabled : state.speedBonusEnabled,
         kickedPlayers: cloudState.kickedPlayers !== undefined ? cloudState.kickedPlayers : state.kickedPlayers,
@@ -664,6 +926,21 @@ export function createQuizStore({ isAdmin = false } = {}) {
     },
     toggleSpeedBonus() {
       dispatch({ type: 'TOGGLE_SPEED_BONUS' });
+    },
+    showFinaleToPublic() {
+      dispatch({
+        type: 'SHOW_FINALE',
+        payload: {
+          startedAt: Date.now(),
+          stepMs: computeFinaleStepMs(state.participants.length),
+        },
+      });
+    },
+    revealAllFinale() {
+      dispatch({ type: 'REVEAL_ALL_FINALE' });
+    },
+    hideFinale() {
+      dispatch({ type: 'HIDE_FINALE' });
     },
     resetAllScores() {
       dispatch({ type: 'RESET_ALL_SCORES' });

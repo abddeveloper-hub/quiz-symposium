@@ -4,10 +4,12 @@ import {
   createQuizStore,
   computeParticipantStanding,
   computeRoundAwards,
+  computeFinaleRevealState,
+  renderFinaleResultsListHtml,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=5';
-import { sortResponses } from './firebase-sync.js?v=5';
+} from './quiz-store.js?v=6';
+import { sortResponses } from './firebase-sync.js?v=6';
 
 const USER_STORAGE_KEY = 'symposium_user_profile';
 const store = createQuizStore({ isAdmin: false });
@@ -35,6 +37,10 @@ let lastConfettiKey = '';
 let lastLayoutSignature = '';
 let hasReSyncedProfile = false;
 let hasCompletedQuestionInSession = false;
+let playerFinaleTimer = null;
+let lastPlayerFinaleStarted = null;
+let lastPlayerFinaleRevCount = 0;
+let lastPlayerFinaleConfettiKey = '';
 
 try {
   const saved = localStorage.getItem(USER_STORAGE_KEY);
@@ -267,9 +273,37 @@ function renderParticipantRankCardHtml(standing) {
   `;
 }
 
+function syncPlayerFinaleTimer(state) {
+  const view = state.finale?.isPublished
+    ? computeFinaleRevealState(state.finale, state.participants)
+    : null;
+  if (view && view.isPublished && !view.isComplete) {
+    if (!playerFinaleTimer) {
+      playerFinaleTimer = setInterval(() => {
+        const s = store.getState();
+        const v = s.finale?.isPublished
+          ? computeFinaleRevealState(s.finale, s.participants)
+          : null;
+        if (!v || !v.isPublished || v.isComplete) {
+          clearInterval(playerFinaleTimer);
+          playerFinaleTimer = null;
+        }
+        render(s, store.getCurrentQuestion());
+      }, 250);
+    }
+  } else if (playerFinaleTimer) {
+    clearInterval(playerFinaleTimer);
+    playerFinaleTimer = null;
+  }
+}
+
 function renderArenaView(state, currentQuestion) {
+  syncPlayerFinaleTimer(state);
   const activeParticipant = getActiveParticipant(state);
   const standing = computeParticipantStanding(state.participants, activeParticipant);
+  const finaleView = state.finale?.isPublished
+    ? computeFinaleRevealState(state.finale, state.participants)
+    : null;
   const existingResponse = activeParticipant
     ? state.responses.find((r) => r.participantId === activeParticipant.id)
     : undefined;
@@ -334,6 +368,10 @@ function renderArenaView(state, currentQuestion) {
     topScore: standing.topScore,
     standbyRank: showStandbyRank,
     speedBonus: state.speedBonusEnabled !== false,
+    finalePub: Boolean(finaleView?.isPublished),
+    finaleRev: finaleView?.revealedCount || 0,
+    finaleDone: Boolean(finaleView?.isComplete),
+    finaleStarted: state.finale?.startedAt || null,
     sound: state.soundEnabled,
     status: state.status,
     launchedAt: state.questionLaunchedAt,
@@ -377,7 +415,101 @@ function renderArenaView(state, currentQuestion) {
 
   let mainBodyHtml = '';
 
-  if (isRoundConcealed) {
+  if (finaleView && finaleView.isPublished) {
+    const startedKey = String(state.finale?.startedAt || '');
+    if (lastPlayerFinaleStarted !== startedKey) {
+      lastPlayerFinaleStarted = startedKey;
+      lastPlayerFinaleRevCount = 0;
+    }
+    const latestAnimateId =
+      finaleView.revealedCount > lastPlayerFinaleRevCount ? finaleView.latestRevealedId : null;
+    lastPlayerFinaleRevCount = finaleView.revealedCount;
+
+    if (
+      finaleView.isComplete &&
+      standing.rank === 1 &&
+      standing.topScore > 0 &&
+      lastPlayerFinaleConfettiKey !== startedKey
+    ) {
+      lastPlayerFinaleConfettiKey = startedKey;
+      try {
+        confetti({
+          particleCount: 100,
+          spread: 100,
+          origin: { y: 0.55 },
+          colors: ['#B40023', '#FCF0D6', '#15803d', '#f59e0b'],
+        });
+      } catch {}
+    }
+
+    const totalQ = state.questions.length;
+    const myCorrectCount = activeParticipant?.correctCount || 0;
+    const medal =
+      standing.topScore > 0
+        ? standing.rank === 1
+          ? '🥇'
+          : standing.rank === 2
+          ? '🥈'
+          : standing.rank === 3
+          ? '🥉'
+          : `#${standing.rank}`
+        : `#${standing.rank}`;
+
+    mainBodyHtml = `
+      <div class="fade-in-slide" style="display:flex;flex-direction:column;gap:1.25rem;width:100%;">
+        <div id="player-finale-summary" class="card" style="padding:1.35rem;border:2px solid ${standing.rank === 1 && standing.topScore > 0 ? '#f59e0b' : 'var(--crimson)'};background:linear-gradient(135deg,#fffaf0 0%,#ffffff 100%);display:flex;flex-direction:column;gap:0.9rem;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+            <span class="academic-chip">🏆 OFFICIAL QUIZ FINALE</span>
+            <span class="font-label-sm" style="color:${finaleView.isComplete ? 'var(--success)' : 'var(--crimson)'};font-weight:800;">
+              ${finaleView.isComplete ? 'ALL RESULTS REVEALED' : `REVEALING ${finaleView.revealedCount} / ${finaleView.total} (LAST → 1ST)`}
+            </span>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:1rem;">
+            <div style="display:flex;align-items:center;gap:0.85rem;">
+              <div class="font-serif" style="width:3.25rem;height:3.25rem;border-radius:0.65rem;background:var(--crimson);color:#ffffff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1.5rem;">
+                ${medal}
+              </div>
+              <div>
+                <div class="font-serif" style="font-size:1.3rem;font-weight:800;color:var(--ink);">
+                  Final Rank #${standing.rank} <span style="font-size:0.9rem;color:var(--ink-muted);font-weight:600;">of ${standing.total}</span>
+                </div>
+                <div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">
+                  ${escapeHtml(activeParticipant?.name)} &bull; ${escapeHtml(activeParticipant?.teamName)}
+                </div>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+              <div style="padding:0.55rem 0.9rem;border-radius:0.5rem;background:var(--success-bg);border:1px solid rgba(21,128,61,0.35);color:#14532d;text-align:center;">
+                <div class="font-serif" style="font-size:1.15rem;font-weight:800;">✓ ${myCorrectCount}${totalQ > 0 ? ` / ${totalQ}` : ''}</div>
+                <div style="font-size:10px;font-weight:700;text-transform:uppercase;">CORRECT ANSWERS</div>
+              </div>
+              <div style="padding:0.55rem 0.9rem;border-radius:0.5rem;background:#ffffff;border:1px solid var(--border);text-align:center;">
+                <div class="font-serif" style="font-size:1.15rem;font-weight:800;color:var(--crimson);">${standing.score} PTS</div>
+                <div style="font-size:10px;font-weight:700;color:var(--ink-muted);text-transform:uppercase;">FINAL SCORE</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:0.65rem;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+            <span class="font-label-sm" style="color:var(--ink);font-weight:800;">
+              ${finaleView.isComplete ? 'FINAL STANDINGS & CORRECT TOTALS' : 'ANNOUNCING FROM LAST PLACE TO 1ST...'}
+            </span>
+          </div>
+          ${renderFinaleResultsListHtml(finaleView, totalQ, {
+            highlightParticipantId: activeParticipant?.id,
+            latestAnimateId,
+          })}
+        </div>
+      </div>
+    `;
+  } else if (isRoundConcealed) {
+    lastPlayerFinaleStarted = null;
+    lastPlayerFinaleRevCount = 0;
+    lastPlayerFinaleConfettiKey = '';
     mainBodyHtml = `
       <div class="fade-in-slide" style="display:flex;flex-direction:column;align-items:center;text-align:center;max-width:36rem;margin:0 auto;width:100%;gap:1.25rem;">
         <div class="academic-status-indicator">

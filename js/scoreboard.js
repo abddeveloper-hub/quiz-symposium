@@ -1,11 +1,14 @@
 // AL MURAFAQA live quiz — Public Live Scoreboard & Stage Display (Read-Only)
+import confetti from 'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/+esm';
 import {
   createQuizStore,
   computeRoundAwards,
+  computeFinaleRevealState,
+  renderFinaleResultsListHtml,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=5';
-import { sortResponses } from './firebase-sync.js?v=5';
+} from './quiz-store.js?v=6';
+import { sortResponses } from './firebase-sync.js?v=6';
 
 const store = createQuizStore({ isAdmin: false });
 
@@ -21,6 +24,10 @@ const ICONS = {
 
 const app = document.getElementById('scoreboard-app');
 let lastRenderKey = '';
+let finaleTimer = null;
+let lastScoreboardFinaleStarted = null;
+let lastScoreboardRevCount = 0;
+let lastScoreboardConfettiKey = '';
 
 function getRoundBadge(state) {
   if (state.questions.length === 0) {
@@ -125,12 +132,45 @@ function renderPodiumCard(participant, rank, state, currentQuestion, awardMap) {
   `;
 }
 
+function syncScoreboardFinaleTimer(state) {
+  const view = state.finale?.isPublished
+    ? computeFinaleRevealState(state.finale, state.participants)
+    : null;
+  if (view && view.isPublished && !view.isComplete) {
+    if (!finaleTimer) {
+      finaleTimer = setInterval(() => {
+        const s = store.getState();
+        const v = s.finale?.isPublished
+          ? computeFinaleRevealState(s.finale, s.participants)
+          : null;
+        if (!v || !v.isPublished || v.isComplete) {
+          clearInterval(finaleTimer);
+          finaleTimer = null;
+        }
+        render(s, store.getCurrentQuestion());
+      }, 250);
+    }
+  } else if (finaleTimer) {
+    clearInterval(finaleTimer);
+    finaleTimer = null;
+  }
+}
+
 function render(state, currentQuestion) {
+  syncScoreboardFinaleTimer(state);
   const isFullscreen = Boolean(document.fullscreenElement);
+  const finaleView = state.finale?.isPublished
+    ? computeFinaleRevealState(state.finale, state.participants)
+    : null;
+
   const renderKey = JSON.stringify({
     fs: isFullscreen,
     status: state.status,
     speedBonus: state.speedBonusEnabled !== false,
+    finalePub: Boolean(finaleView?.isPublished),
+    finaleRev: finaleView?.revealedCount || 0,
+    finaleDone: Boolean(finaleView?.isComplete),
+    finaleStarted: state.finale?.startedAt || null,
     launchedAt: state.questionLaunchedAt,
     qIdx: state.currentQuestionIndex,
     qLen: state.questions.length,
@@ -152,6 +192,132 @@ function render(state, currentQuestion) {
     return;
   }
   lastRenderKey = renderKey;
+
+  if (finaleView && finaleView.isPublished) {
+    const startedKey = String(state.finale?.startedAt || '');
+    if (lastScoreboardFinaleStarted !== startedKey) {
+      lastScoreboardFinaleStarted = startedKey;
+      lastScoreboardRevCount = 0;
+    }
+    const latestAnimateId =
+      finaleView.revealedCount > lastScoreboardRevCount ? finaleView.latestRevealedId : null;
+    lastScoreboardRevCount = finaleView.revealedCount;
+
+    if (
+      finaleView.isComplete &&
+      finaleView.total > 0 &&
+      lastScoreboardConfettiKey !== startedKey
+    ) {
+      lastScoreboardConfettiKey = startedKey;
+      try {
+        confetti({
+          particleCount: 110,
+          spread: 110,
+          origin: { y: 0.55 },
+          colors: ['#B40023', '#FCF0D6', '#15803d', '#f59e0b'],
+        });
+      } catch {}
+    }
+
+    const topFinalScore = finaleView.sorted[0]?.score || 0;
+    const topCorrect = finaleView.sorted.reduce((max, r) => Math.max(max, r.correctCount || 0), 0);
+    const finaleBadge = finaleView.isComplete
+      ? { label: 'FINAL RESULTS COMPLETE', bg: '#15803d', color: '#ffffff', border: '#4ade80', pulse: false }
+      : { label: `REVEALING ${finaleView.revealedCount} / ${finaleView.total}`, bg: '#B40023', color: '#ffffff', border: '#fda4af', pulse: true };
+
+    app.innerHTML = `
+      <div class="scoreboard-shell bg-academic-grid">
+        <header class="scoreboard-hero">
+          <div class="scoreboard-hero-inner">
+            <div style="display:flex;align-items:center;gap:1.25rem;flex-wrap:wrap;">
+              <img src="../assets/logo-full.png" alt="AL MURAFAQA Quinta Edición" style="height:4.25rem;width:auto;object-fit:contain;display:block;" />
+              <div style="border-left:1px solid rgba(252,240,214,0.25);padding-left:1.15rem;">
+                <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+                  <span class="font-title-lg" style="color:#ffffff;">AL MURAFAQA live quiz</span>
+                  <span style="font-size:10px;font-weight:800;padding:0.2rem 0.55rem;border-radius:0.25rem;background:#fbbf24;color:#000000;letter-spacing:0.06em;text-transform:uppercase;">
+                    🏆 FINAL RESULTS CEREMONY
+                  </span>
+                </div>
+                <p style="margin:0.25rem 0 0;font-size:12px;color:var(--cream);opacity:0.88;">
+                  Official Final Standings &bull; Announced from Last to 1st Place
+                </p>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+              <div class="${finaleBadge.pulse ? 'animate-pulse' : ''}" style="display:inline-flex;align-items:center;gap:0.5rem;padding:0.45rem 0.9rem;border-radius:9999px;background:${finaleBadge.bg};color:${finaleBadge.color};border:1px solid ${finaleBadge.border};font-size:11px;font-weight:800;letter-spacing:0.06em;">
+                <span style="width:7px;height:7px;border-radius:9999px;background:currentColor;display:inline-block;"></span>
+                <span>${finaleBadge.label}</span>
+              </div>
+              <button type="button" id="btn-toggle-fullscreen" style="padding:0.5rem 0.85rem;border-radius:0.375rem;background:rgba(255,255,255,0.12);border:1px solid rgba(252,240,214,0.3);color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:0.4rem;">
+                ${isFullscreen ? ICONS.minimize : ICONS.maximize}
+                <span>${isFullscreen ? 'Exit Fullscreen' : 'Stage Fullscreen'}</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main class="scoreboard-main">
+          <div class="stats-strip">
+            <div class="stat-tile">
+              <span class="font-label-sm" style="color:var(--ink-muted);">Total Contestants</span>
+              <div class="font-serif" style="font-size:1.65rem;font-weight:800;color:var(--ink);">${finaleView.total}</div>
+            </div>
+            <div class="stat-tile">
+              <span class="font-label-sm" style="color:var(--ink-muted);">Total Questions</span>
+              <div class="font-serif" style="font-size:1.65rem;font-weight:800;color:var(--crimson);">${state.questions.length}</div>
+            </div>
+            <div class="stat-tile">
+              <span class="font-label-sm" style="color:var(--ink-muted);">Revealed (Last → 1st)</span>
+              <div class="font-serif" style="font-size:1.65rem;font-weight:800;color:var(--ink);">${finaleView.revealedCount} / ${finaleView.total}</div>
+            </div>
+            <div class="stat-tile">
+              <span class="font-label-sm" style="color:var(--ink-muted);">Best Score / Correct</span>
+              <div class="font-serif" style="font-size:1.45rem;font-weight:800;color:var(--crimson);">
+                ${finaleView.isComplete ? `${topFinalScore} PTS (${topCorrect}/${state.questions.length} ✓)` : 'Revealing...'}
+              </div>
+            </div>
+          </div>
+
+          <section aria-label="Final Standings Reverse Reveal">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.85rem;flex-wrap:wrap;gap:0.5rem;">
+              <h2 class="font-serif" style="margin:0;font-size:1.35rem;font-weight:800;color:var(--ink);display:flex;align-items:center;gap:0.5rem;">
+                <span style="color:var(--crimson);display:flex;">${ICONS.trophy}</span>
+                <span>${finaleView.isComplete ? 'Official Final Standings & Correct Totals' : 'Announcing Results from Last Place to Champion...'}</span>
+              </h2>
+              <span class="academic-chip">${finaleView.isComplete ? 'COMPLETE' : 'REVERSE REVEAL LIVE'}</span>
+            </div>
+
+            ${renderFinaleResultsListHtml(finaleView, state.questions.length, { latestAnimateId })}
+          </section>
+        </main>
+
+        <footer class="footer-bar">
+          <div style="display:flex;align-items:center;gap:0.65rem;">
+            <span class="status-dot animate-pulse"></span>
+            <span class="font-label-sm" style="color:var(--ink);">OFFICIAL QUIZ FINALE &bull; REAL-TIME SYNC</span>
+          </div>
+          <div class="wordmark-pill">
+            <img src="../assets/wordmark.png" alt="AL MURAFAQA" style="height:1.75rem;" />
+            <span class="font-label-sm" style="color:var(--cream);">LIVE QUIZ</span>
+          </div>
+        </footer>
+      </div>
+    `;
+
+    document.getElementById('btn-toggle-fullscreen')?.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+    return;
+  }
+
+  lastScoreboardFinaleStarted = null;
+  lastScoreboardRevCount = 0;
+  lastScoreboardConfettiKey = '';
 
   const sortedParticipants = [...state.participants].sort((a, b) => {
     const diff = (b.score || 0) - (a.score || 0);

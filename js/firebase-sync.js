@@ -65,9 +65,16 @@ function sanitizePayload(data) {
 
 function normalizeParticipants(raw) {
   if (!raw) return [];
-  if (Array.isArray(raw)) return raw.filter(Boolean);
-  if (typeof raw === 'object') return Object.values(raw).filter(Boolean);
-  return [];
+  const list = Array.isArray(raw) ? raw.filter(Boolean) : typeof raw === 'object' ? Object.values(raw).filter(Boolean) : [];
+  return list.map((p) => {
+    const cq = p.correctQuestions && typeof p.correctQuestions === 'object' ? p.correctQuestions : {};
+    const derivedCount = Object.keys(cq).length;
+    return {
+      ...p,
+      correctQuestions: cq,
+      correctCount: typeof p.correctCount === 'number' ? Math.max(p.correctCount, derivedCount) : derivedCount,
+    };
+  });
 }
 
 export function sortResponses(responses) {
@@ -112,6 +119,7 @@ export async function pushQuizStateToFirebase(state, options = {}) {
         questions: cleanState.questions,
         soundEnabled: cleanState.soundEnabled,
         speedBonusEnabled: cleanState.speedBonusEnabled !== false,
+        finale: cleanState.finale || null,
         clearedAt: cleanState.clearedAt || null,
         kickedPlayers: cleanState.kickedPlayers || null,
         lastUpdated: Date.now(),
@@ -130,6 +138,9 @@ export async function pushQuizStateToFirebase(state, options = {}) {
         cleanState.participants.forEach((p) => {
           if (p && p.id) {
             updates[`participants/${p.id}/score`] = p.score;
+            updates[`participants/${p.id}/correctCount`] = p.correctCount || 0;
+            updates[`participants/${p.id}/correctQuestions`] =
+              p.correctQuestions && Object.keys(p.correctQuestions).length > 0 ? p.correctQuestions : null;
           }
         });
       }
@@ -169,6 +180,7 @@ export async function clearAllParticipantsInFirebase(clearedAt = Date.now()) {
         responses: null,
         status: 'WAITING',
         questionLaunchedAt: null,
+        finale: null,
         clearedAt,
         kickedPlayers: null,
         lastUpdated: Date.now(),
@@ -189,6 +201,7 @@ export async function clearAllParticipantsInFirebase(clearedAt = Date.now()) {
           responses: [],
           status: 'WAITING',
           questionLaunchedAt: null,
+          finale: null,
           clearedAt,
           kickedPlayers: {},
           lastUpdated: Date.now(),
@@ -240,6 +253,7 @@ function normalizeCloudSnapshot(data) {
       ? Object.values(data.questions)
       : [],
     clearedAt: data.clearedAt ?? null,
+    finale: data.finale ?? null,
     speedBonusEnabled: data.speedBonusEnabled !== undefined ? data.speedBonusEnabled : true,
     kickedPlayers:
       data.kickedPlayers && typeof data.kickedPlayers === 'object' ? data.kickedPlayers : {},

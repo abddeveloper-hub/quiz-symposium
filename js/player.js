@@ -3,10 +3,11 @@ import confetti from 'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/+esm';
 import {
   createQuizStore,
   computeParticipantStanding,
+  computeRoundAwards,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=4';
-import { sortResponses } from './firebase-sync.js?v=4';
+} from './quiz-store.js?v=5';
+import { sortResponses } from './firebase-sync.js?v=5';
 
 const USER_STORAGE_KEY = 'symposium_user_profile';
 const store = createQuizStore({ isAdmin: false });
@@ -332,6 +333,7 @@ function renderArenaView(state, currentQuestion) {
     rankTied: standing.tiedCount,
     topScore: standing.topScore,
     standbyRank: showStandbyRank,
+    speedBonus: state.speedBonusEnabled !== false,
     sound: state.soundEnabled,
     status: state.status,
     launchedAt: state.questionLaunchedAt,
@@ -360,10 +362,18 @@ function renderArenaView(state, currentQuestion) {
   lastLayoutSignature = layoutSignature;
 
   let roundWinner = null;
+  let roundAwards = [];
   if (isRevealed && currentQuestion) {
-    const sorted = sortResponses(state.responses);
-    roundWinner = sorted.find((r) => r.selectedOptionId === currentQuestion.correctOptionId) || null;
+    roundAwards = computeRoundAwards(
+      currentQuestion,
+      state.responses,
+      state.speedBonusEnabled !== false
+    );
+    roundWinner = roundAwards.find((r) => r.isCorrect) || null;
   }
+  const myAward = activeParticipant
+    ? roundAwards.find((r) => r.participantId === activeParticipant.id) || null
+    : null;
 
   let mainBodyHtml = '';
 
@@ -487,7 +497,7 @@ function renderArenaView(state, currentQuestion) {
               <span style="color:var(--success);display:flex;">${ICONS.checkCircle}</span>
               <div style="font-size:0.88rem;line-height:1.4;">
                 <strong>Answer Accepted! Option ${escapeHtml(selectedOptionId)} is Correct.</strong>
-                <div style="font-size:0.78rem;opacity:0.9;">Locked in &mdash; points and winner will finalize when the timer finishes.</div>
+                <div style="font-size:0.78rem;opacity:0.9;">Locked in &mdash; ${state.speedBonusEnabled !== false ? 'base points + speed bonus (+10/+8/+6/+4/+3/+1)' : 'points and winner'} will finalize when the timer finishes.</div>
               </div>
             </div>
             <span class="font-label-sm" style="color:var(--success);font-weight:800;">
@@ -516,8 +526,15 @@ function renderArenaView(state, currentQuestion) {
       const boxBorder = isCorrect ? 'var(--success)' : isWrong ? 'var(--crimson)' : 'var(--border)';
       const boxText = isCorrect ? '#14532d' : isWrong ? '#7a0014' : 'var(--ink)';
 
+      const earnedTotal = myAward?.pointsAwarded ?? (currentQuestion?.points ?? 10);
+      const earnedBonus = myAward?.bonusPoints || 0;
+      const speedDetail =
+        isCorrect && myAward?.correctRank && earnedBonus > 0
+          ? `<div style="font-size:0.8rem;font-weight:600;margin-top:0.25rem;opacity:0.92;">#${myAward.correctRank} Fastest Correct &bull; ${myAward.basePoints} base + ${earnedBonus} speed bonus</div>`
+          : '';
+
       const verdictHeading = isCorrect
-        ? `${ICONS.sparkles} <span>Correct! +${currentQuestion?.points || 10} Points Awarded</span>`
+        ? `${ICONS.sparkles} <span>Correct! +${earnedTotal} Points Awarded</span>`
         : isWrong
         ? `${ICONS.alert} <span>Not the Correct Answer</span>`
         : `<span>Time&rsquo;s Up! Round Concluded</span>`;
@@ -527,7 +544,7 @@ function renderArenaView(state, currentQuestion) {
           <div style="padding-top:0.75rem;border-top:1px solid rgba(0,0,0,0.1);display:flex;align-items:center;justify-content:space-between;font-size:12px;flex-wrap:wrap;gap:0.5rem;">
             <div style="display:flex;align-items:center;gap:0.5rem;font-weight:600;">
               <span style="padding:0.2rem 0.6rem;border-radius:9999px;background:#f59e0b;color:#000000;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.05em;">
-                🏆 1st Correct Winner
+                🏆 1st Correct Winner (+${roundWinner.pointsAwarded ?? (currentQuestion?.points ?? 10)} PTS)
               </span>
               <strong>${escapeHtml(roundWinner.participantName)}</strong>
               <span style="opacity:0.8;font-size:11px;">(${escapeHtml(roundWinner.teamName)})</span>
@@ -546,6 +563,7 @@ function renderArenaView(state, currentQuestion) {
               <div class="font-serif" style="display:flex;align-items:center;gap:0.5rem;font-size:1.15rem;font-weight:700;">
                 ${verdictHeading}
               </div>
+              ${speedDetail}
               ${
                 currentQuestion?.explanation
                   ? `<p class="font-serif" style="font-size:0.85rem;font-style:italic;opacity:0.88;margin:0.45rem 0 0;">&ldquo;${escapeHtml(currentQuestion.explanation)}&rdquo;</p>`

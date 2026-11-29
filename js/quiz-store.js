@@ -1,5 +1,5 @@
 // Shared client-side quiz state manager for AL MURAFAQA live quiz (Vanilla JS)
-import { sounds } from './sound.js?v=4';
+import { sounds } from './sound.js?v=5';
 import {
   pushQuizStateToFirebase,
   subscribeToFirebaseQuizState,
@@ -8,10 +8,52 @@ import {
   clearAllParticipantsInFirebase,
   removeParticipantInFirebase,
   sortResponses,
-} from './firebase-sync.js?v=4';
+} from './firebase-sync.js?v=5';
 
 const STORAGE_KEY = 'symposium_quiz_state_v3';
 const BROADCAST_CHANNEL = 'symposium_quiz_channel_v3';
+
+export const SPEED_BONUS_TIERS = [10, 8, 6, 4, 3];
+
+export function getSpeedBonusForRank(correctRank) {
+  if (!correctRank || correctRank < 1) return 0;
+  return correctRank <= SPEED_BONUS_TIERS.length ? SPEED_BONUS_TIERS[correctRank - 1] : 1;
+}
+
+/**
+ * Computes points awarded per response (base points + speed bonus for fastest correct responders).
+ */
+export function computeRoundAwards(question, responses, speedBonusEnabled = true) {
+  const sorted = sortResponses(Array.isArray(responses) ? responses : []);
+  const correctOpt = question?.correctOptionId;
+  const basePoints = typeof question?.points === 'number' && !isNaN(question.points) ? question.points : 10;
+  let correctCount = 0;
+
+  return sorted.map((r) => {
+    const isCorrect = Boolean(correctOpt && r.selectedOptionId === correctOpt);
+    if (!isCorrect) {
+      return {
+        ...r,
+        isCorrect: false,
+        correctRank: null,
+        basePoints: 0,
+        bonusPoints: 0,
+        pointsAwarded: 0,
+      };
+    }
+
+    correctCount += 1;
+    const bonusPoints = speedBonusEnabled ? getSpeedBonusForRank(correctCount) : 0;
+    return {
+      ...r,
+      isCorrect: true,
+      correctRank: correctCount,
+      basePoints,
+      bonusPoints,
+      pointsAwarded: basePoints + bonusPoints,
+    };
+  });
+}
 
 const defaultState = {
   questions: [],
@@ -22,6 +64,7 @@ const defaultState = {
   responses: [],
   participants: [],
   soundEnabled: true,
+  speedBonusEnabled: true,
   clearedAt: null,
   kickedPlayers: {},
 };
@@ -38,6 +81,7 @@ const ADMIN_ACTIONS = new Set([
   'ADD_QUESTION',
   'UPDATE_QUESTION',
   'DELETE_QUESTION',
+  'TOGGLE_SPEED_BONUS',
   'RESET_ALL_SCORES',
   'CLEAR_ALL_PARTICIPANTS',
   'REMOVE_PARTICIPANT',
@@ -196,23 +240,17 @@ function reduceQuizAction(prev, action) {
     case 'REVEAL_ANSWER': {
       if (prev.status === 'REVEALED') return prev;
       const currentQ = prev.questions[prev.currentQuestionIndex];
-      const correctOpt = currentQ?.correctOptionId;
-      const updatedResponses = prev.responses.map((r) => ({
-        ...r,
-        isCorrect: r.selectedOptionId === correctOpt,
-      }));
-      const pointsAwarded = currentQ?.points || 10;
+      const useSpeedBonus = prev.speedBonusEnabled !== false;
+      const updatedResponses = computeRoundAwards(currentQ, prev.responses, useSpeedBonus);
+      const awardByParticipant = new Map(updatedResponses.map((r) => [r.participantId, r.pointsAwarded]));
       const updatedParticipants = prev.participants.map((p) => {
-        const resp = updatedResponses.find((r) => r.participantId === p.id);
-        if (resp && resp.isCorrect) {
-          return { ...p, score: (p.score || 0) + pointsAwarded };
-        }
-        return p;
+        const earned = awardByParticipant.get(p.id) || 0;
+        return earned > 0 ? { ...p, score: (p.score || 0) + earned } : p;
       });
       return {
         ...prev,
         status: 'REVEALED',
-        responses: sortResponses(updatedResponses),
+        responses: updatedResponses,
         participants: updatedParticipants,
       };
     }
@@ -291,6 +329,9 @@ function reduceQuizAction(prev, action) {
 
     case 'TOGGLE_SOUND':
       return { ...prev, soundEnabled: !prev.soundEnabled };
+
+    case 'TOGGLE_SPEED_BONUS':
+      return { ...prev, speedBonusEnabled: !(prev.speedBonusEnabled ?? true) };
 
     case 'RESET_ALL_SCORES': {
       const resetP = prev.participants.map((p) => ({ ...p, score: 0 }));
@@ -515,6 +556,8 @@ export function createQuizStore({ isAdmin = false } = {}) {
         responses: cloudState.responses !== undefined ? sortResponses(cloudState.responses) : state.responses,
         participants: cloudState.participants !== undefined ? cloudState.participants : state.participants,
         clearedAt: cloudState.clearedAt !== undefined ? cloudState.clearedAt : state.clearedAt,
+        speedBonusEnabled:
+          cloudState.speedBonusEnabled !== undefined ? cloudState.speedBonusEnabled : state.speedBonusEnabled,
         kickedPlayers: cloudState.kickedPlayers !== undefined ? cloudState.kickedPlayers : state.kickedPlayers,
       };
 
@@ -618,6 +661,9 @@ export function createQuizStore({ isAdmin = false } = {}) {
     },
     toggleSound() {
       dispatch({ type: 'TOGGLE_SOUND' });
+    },
+    toggleSpeedBonus() {
+      dispatch({ type: 'TOGGLE_SPEED_BONUS' });
     },
     resetAllScores() {
       dispatch({ type: 'RESET_ALL_SCORES' });

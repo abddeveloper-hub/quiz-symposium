@@ -111,6 +111,7 @@ export async function pushQuizStateToFirebase(state, options = {}) {
         remainingSeconds: cleanState.remainingSeconds,
         questions: cleanState.questions,
         soundEnabled: cleanState.soundEnabled,
+        speedBonusEnabled: cleanState.speedBonusEnabled !== false,
         clearedAt: cleanState.clearedAt || null,
         kickedPlayers: cleanState.kickedPlayers || null,
         lastUpdated: Date.now(),
@@ -129,6 +130,14 @@ export async function pushQuizStateToFirebase(state, options = {}) {
         cleanState.participants.forEach((p) => {
           if (p && p.id) {
             updates[`participants/${p.id}/score`] = p.score;
+          }
+        });
+      }
+
+      if (!options.resetRound && cleanState.status === 'REVEALED' && Array.isArray(cleanState.responses)) {
+        cleanState.responses.forEach((r) => {
+          if (r && r.participantId) {
+            updates[`responses/${r.participantId}`] = r;
           }
         });
       }
@@ -231,6 +240,7 @@ function normalizeCloudSnapshot(data) {
       ? Object.values(data.questions)
       : [],
     clearedAt: data.clearedAt ?? null,
+    speedBonusEnabled: data.speedBonusEnabled !== undefined ? data.speedBonusEnabled : true,
     kickedPlayers:
       data.kickedPlayers && typeof data.kickedPlayers === 'object' ? data.kickedPlayers : {},
   };

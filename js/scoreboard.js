@@ -1,6 +1,11 @@
 // AL MURAFAQA live quiz — Public Live Scoreboard & Stage Display (Read-Only)
-import { createQuizStore, escapeHtml, renderTimerRingHtml } from './quiz-store.js?v=4';
-import { sortResponses } from './firebase-sync.js?v=4';
+import {
+  createQuizStore,
+  computeRoundAwards,
+  escapeHtml,
+  renderTimerRingHtml,
+} from './quiz-store.js?v=5';
+import { sortResponses } from './firebase-sync.js?v=5';
 
 const store = createQuizStore({ isAdmin: false });
 
@@ -33,7 +38,7 @@ function getRoundBadge(state) {
   return { label: `ROUND #${state.currentQuestionIndex + 1} STANDBY`, bg: 'rgba(255,255,255,0.12)', color: '#FCF0D6', border: 'rgba(252,240,214,0.3)' };
 }
 
-function getParticipantRoundStatus(participantId, state, currentQuestion) {
+function getParticipantRoundStatus(participantId, state, currentQuestion, awardMap) {
   const resp = state.responses.find((r) => r.participantId === participantId);
   if (!resp) {
     return { label: 'Waiting', bg: 'var(--cream)', color: 'var(--ink-light)', border: 'var(--border)' };
@@ -41,8 +46,11 @@ function getParticipantRoundStatus(participantId, state, currentQuestion) {
   if (state.status === 'REVEALED' && currentQuestion) {
     const isCorrect = resp.selectedOptionId === currentQuestion.correctOptionId;
     if (isCorrect) {
+      const entry = awardMap?.get(participantId);
+      const pts = entry?.pointsAwarded ?? (currentQuestion.points || 10);
+      const rankPrefix = entry?.correctRank ? `#${entry.correctRank} ` : '';
       return {
-        label: `✓ Correct (+${currentQuestion.points || 10})`,
+        label: `✓ ${rankPrefix}(+${pts} PTS)`,
         bg: 'var(--success-bg)',
         color: 'var(--success)',
         border: 'var(--success)',
@@ -63,7 +71,7 @@ function getParticipantRoundStatus(participantId, state, currentQuestion) {
   };
 }
 
-function renderPodiumCard(participant, rank, state, currentQuestion) {
+function renderPodiumCard(participant, rank, state, currentQuestion, awardMap) {
   const isFirst = rank === 1;
   const isSecond = rank === 2;
 
@@ -80,7 +88,7 @@ function renderPodiumCard(participant, rank, state, currentQuestion) {
     ? 'background:#334155;color:#ffffff;width:3.25rem;height:3.25rem;font-size:1.25rem;'
     : 'background:#92400e;color:#ffffff;width:3.25rem;height:3.25rem;font-size:1.25rem;';
 
-  const roundBadge = getParticipantRoundStatus(participant.id, state, currentQuestion);
+  const roundBadge = getParticipantRoundStatus(participant.id, state, currentQuestion, awardMap);
 
   return `
     <div class="podium-card rank-${rank} podium-rank-${rank} fade-in-slide">
@@ -122,6 +130,7 @@ function render(state, currentQuestion) {
   const renderKey = JSON.stringify({
     fs: isFullscreen,
     status: state.status,
+    speedBonus: state.speedBonusEnabled !== false,
     launchedAt: state.questionLaunchedAt,
     qIdx: state.currentQuestionIndex,
     qLen: state.questions.length,
@@ -156,10 +165,14 @@ function render(state, currentQuestion) {
     state.questions.length > 0 &&
     (state.status === 'LIVE' || (state.status === 'LOCKED' && state.questionLaunchedAt !== null));
 
+  const roundAwards = currentQuestion
+    ? computeRoundAwards(currentQuestion, state.responses, state.speedBonusEnabled !== false)
+    : [];
+  const awardMap = new Map(roundAwards.map((r) => [r.participantId, r]));
+
   let winnerSpotlightHtml = '';
   if (state.status === 'REVEALED' && currentQuestion) {
-    const sortedResp = sortResponses(state.responses);
-    const winningResp = sortedResp.find((r) => r.selectedOptionId === currentQuestion.correctOptionId) || null;
+    const winningResp = roundAwards.find((r) => r.isCorrect) || null;
     const correctOpt = currentQuestion.options.find((o) => o.id === currentQuestion.correctOptionId);
 
     winnerSpotlightHtml = `
@@ -171,7 +184,7 @@ function render(state, currentQuestion) {
           <div>
             <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
               <span style="font-size:10px;text-transform:uppercase;font-weight:800;padding:0.2rem 0.65rem;border-radius:9999px;background:#fbbf24;color:#000000;display:inline-flex;align-items:center;gap:0.25rem;">
-                ${ICONS.crown} ${winningResp ? `Round #${state.currentQuestionIndex + 1} Winner (1st Correct)` : `Round #${state.currentQuestionIndex + 1} Result`}
+                ${ICONS.crown} ${winningResp ? `Round #${state.currentQuestionIndex + 1} Winner (+${winningResp.pointsAwarded} PTS)` : `Round #${state.currentQuestionIndex + 1} Result`}
               </span>
               ${
                 winningResp
@@ -232,7 +245,7 @@ function render(state, currentQuestion) {
         </div>
 
         <div class="podium-grid">
-          ${podiumCandidates.map((p, idx) => renderPodiumCard(p, idx + 1, state, currentQuestion)).join('')}
+          ${podiumCandidates.map((p, idx) => renderPodiumCard(p, idx + 1, state, currentQuestion, awardMap)).join('')}
         </div>
       </section>
     `;
@@ -252,7 +265,7 @@ function render(state, currentQuestion) {
                 .map((p, idx) => {
                   const rank = idx + 4;
                   const pct = topScore > 0 ? Math.max(4, Math.round(((p.score || 0) / topScore) * 100)) : 0;
-                  const roundStatus = getParticipantRoundStatus(p.id, state, currentQuestion);
+                  const roundStatus = getParticipantRoundStatus(p.id, state, currentQuestion, awardMap);
                   return `
                     <div class="standings-row">
                       <div class="font-serif" style="width:2.35rem;height:2.35rem;border-radius:0.375rem;background:var(--cream);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--crimson);font-size:0.9rem;">

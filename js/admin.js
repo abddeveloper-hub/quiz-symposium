@@ -1,6 +1,11 @@
 // AL MURAFAQA live quiz — Admin Control Room Controller (Vanilla JS)
-import { createQuizStore, escapeHtml, renderTimerRingHtml } from './quiz-store.js?v=4';
-import { sortResponses } from './firebase-sync.js?v=4';
+import {
+  createQuizStore,
+  computeRoundAwards,
+  escapeHtml,
+  renderTimerRingHtml,
+} from './quiz-store.js?v=5';
+import { sortResponses } from './firebase-sync.js?v=5';
 
 const store = createQuizStore({ isAdmin: true });
 const PUBLIC_GITHUB_URL = 'https://abddeveloper-hub.github.io/quiz-symposium/';
@@ -234,9 +239,14 @@ function forceFullRender() {
 
 function renderLiveTabHtml(state, currentQuestion) {
   const sortedResponses = sortResponses(state.responses);
+  const speedBonusEnabled = state.speedBonusEnabled !== false;
+  const roundAwards = currentQuestion
+    ? computeRoundAwards(currentQuestion, sortedResponses, speedBonusEnabled)
+    : [];
+  const awardMap = new Map(roundAwards.map((r) => [r.participantId, r]));
   const winningResponse =
     state.status === 'REVEALED' && currentQuestion
-      ? sortedResponses.find((r) => r.selectedOptionId === currentQuestion.correctOptionId) || null
+      ? roundAwards.find((r) => r.isCorrect) || null
       : null;
 
   const sortedParticipants = [...state.participants].sort((a, b) => (b.score || 0) - (a.score || 0));
@@ -365,7 +375,12 @@ function renderLiveTabHtml(state, currentQuestion) {
           </div>
           <div style="text-align:right;flex-shrink:0;">
             <span style="font-size:10px;text-transform:uppercase;color:var(--cream);font-weight:700;display:block;">Option ${escapeHtml(winningResponse.selectedOptionId)}</span>
-            <span class="font-serif" style="font-size:1rem;font-weight:900;color:#fcd34d;">+${currentQuestion?.points || 10} PTS</span>
+            <span class="font-serif" style="font-size:1rem;font-weight:900;color:#fcd34d;">+${winningResponse.pointsAwarded ?? (currentQuestion?.points ?? 10)} PTS</span>
+            ${
+              winningResponse.bonusPoints > 0
+                ? `<span style="font-size:10px;color:#fde68a;display:block;">${winningResponse.basePoints} base + ${winningResponse.bonusPoints} speed bonus</span>`
+                : ''
+            }
           </div>
         </div>
       `;
@@ -418,9 +433,20 @@ function renderLiveTabHtml(state, currentQuestion) {
                   <span class="font-serif" style="padding:0.25rem 0.55rem;border-radius:0.25rem;background:#ffffff;border:1px solid var(--border);font-weight:700;font-size:12px;color:var(--ink);">
                     Option ${escapeHtml(resp.selectedOptionId)}
                   </span>
-                  <span style="font-size:10px;padding:0.25rem 0.5rem;border-radius:0.25rem;font-weight:800;background:${isCorrect ? 'var(--success)' : 'rgba(180,0,35,0.14)'};color:${isCorrect ? '#ffffff' : 'var(--crimson)'};">
-                    ${isCorrect ? (state.status === 'REVEALED' ? `ACCEPTED (+${currentQuestion?.points || 10} PTS)` : 'ACCEPTED') : 'NOT CORRECT'}
-                  </span>
+                  ${(() => {
+                    const entry = awardMap.get(resp.participantId);
+                    if (!isCorrect) {
+                      return `<span style="font-size:10px;padding:0.25rem 0.5rem;border-radius:0.25rem;font-weight:800;background:rgba(180,0,35,0.14);color:var(--crimson);">NOT CORRECT</span>`;
+                    }
+                    const rankTag = entry?.correctRank ? `#${entry.correctRank}` : '';
+                    const ptsText =
+                      state.status === 'REVEALED' && entry
+                        ? `+${entry.pointsAwarded} PTS${entry.bonusPoints > 0 ? ` (+${entry.bonusPoints} bonus)` : ''}`
+                        : entry?.bonusPoints > 0
+                        ? `+${entry.bonusPoints} speed bonus`
+                        : 'ACCEPTED';
+                    return `<span style="font-size:10px;padding:0.25rem 0.5rem;border-radius:0.25rem;font-weight:800;background:var(--success);color:#ffffff;">ACCEPTED ${rankTag} (${ptsText})</span>`;
+                  })()}
                 </div>
               </div>
             `;
@@ -549,16 +575,23 @@ function renderLiveTabHtml(state, currentQuestion) {
           </div>
 
           <div style="font-size:11px;color:var(--ink-muted);text-align:center;">
-            Only correct answers are accepted. When the ${currentQuestion?.timerSeconds || 30}s timer finishes, the correct answer is automatically shown to everyone.
+            ${
+              speedBonusEnabled
+                ? 'Speed Bonus ON: 1st +10, 2nd +8, 3rd +6, 4th +4, 5th +3, 6th+ +1 extra pts for fastest correct answers.'
+                : 'Speed Bonus OFF: All correct answers earn flat question points only.'
+            }
           </div>
 
           <div style="padding-top:0.65rem;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--ink-muted);flex-wrap:wrap;gap:0.5rem;">
-            <div style="display:flex;align-items:center;gap:0.9rem;">
+            <div style="display:flex;align-items:center;gap:0.9rem;flex-wrap:wrap;">
               <button type="button" id="admin-btn-reopen" style="border:none;background:none;color:var(--crimson);font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:0.25rem;padding:0;" ${state.questions.length === 0 ? 'disabled' : ''}>
                 ${ICONS.skip} <span>Re-open Round</span>
               </button>
               <button type="button" id="admin-btn-reset-q" style="border:none;background:none;color:var(--ink-muted);cursor:pointer;display:inline-flex;align-items:center;gap:0.25rem;padding:0;">
                 ${ICONS.reset} <span>Reset Question</span>
+              </button>
+              <button type="button" id="admin-btn-speed-bonus" style="border:1px solid ${speedBonusEnabled ? 'var(--success)' : 'var(--border)'};background:${speedBonusEnabled ? 'var(--success-bg)' : '#ffffff'};color:${speedBonusEnabled ? 'var(--success)' : 'var(--ink-muted)'};font-weight:700;cursor:pointer;border-radius:0.25rem;padding:0.2rem 0.5rem;">
+                Speed Bonus: ${speedBonusEnabled ? 'ON' : 'OFF'}
               </button>
             </div>
 
@@ -774,6 +807,7 @@ function render(state, currentQuestion) {
     pub: isPublicMode,
     ip: customIp,
     sound: state.soundEnabled,
+    speedBonus: state.speedBonusEnabled !== false,
     status: state.status,
     qIdx: state.currentQuestionIndex,
     questions: state.questions,
@@ -891,6 +925,7 @@ function render(state, currentQuestion) {
   document.getElementById('admin-btn-next')?.addEventListener('click', () => store.nextQuestion());
   document.getElementById('admin-btn-reopen')?.addEventListener('click', () => store.passAndReopenRound());
   document.getElementById('admin-btn-reset-q')?.addEventListener('click', () => store.resetRound());
+  document.getElementById('admin-btn-speed-bonus')?.addEventListener('click', () => store.toggleSpeedBonus());
   document.getElementById('admin-btn-reset-scores')?.addEventListener('click', () => {
     store.resetAllScores();
     showToast('All scores reset to 0!');

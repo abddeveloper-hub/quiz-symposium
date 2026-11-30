@@ -369,8 +369,7 @@ button {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 0.75rem;
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 20;
 }
 
@@ -1072,14 +1071,29 @@ button {
 }
 
 /* Grand Finale Reverse Reveal Animations */
-@keyframes finaleRevealPop {
+@keyframes finaleSpotlightIn {
   0% {
     opacity: 0;
-    transform: translateY(22px) scale(0.92);
+    transform: scale(0.84) translateY(16px);
   }
   65% {
     opacity: 1;
-    transform: translateY(-4px) scale(1.015);
+    transform: scale(1.03) translateY(-3px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes finaleRevealPop {
+  0% {
+    opacity: 0;
+    transform: translateY(34px) scale(0.86);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.03);
   }
   100% {
     opacity: 1;
@@ -1090,19 +1104,37 @@ button {
 @keyframes championGlow {
   0% {
     opacity: 0;
-    transform: translateY(28px) scale(0.88);
-    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.65);
+    transform: translateY(38px) scale(0.8);
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.75);
   }
-  65% {
+  60% {
     opacity: 1;
-    transform: translateY(-5px) scale(1.025);
-    box-shadow: 0 0 0 14px rgba(245, 158, 11, 0), 0 22px 50px -8px rgba(180, 0, 35, 0.32);
+    transform: translateY(-8px) scale(1.05);
+    box-shadow: 0 0 0 18px rgba(245, 158, 11, 0), 0 24px 56px -8px rgba(180, 0, 35, 0.36);
   }
   100% {
     opacity: 1;
     transform: translateY(0) scale(1);
-    box-shadow: 0 20px 48px -10px rgba(245, 158, 11, 0.30), 0 8px 24px -4px rgba(180, 0, 35, 0.14);
+    box-shadow: 0 20px 48px -10px rgba(245, 158, 11, 0.32), 0 8px 24px -4px rgba(180, 0, 35, 0.14);
   }
+}
+
+.finale-spotlight-card {
+  background: linear-gradient(135deg, #2b1216 0%, #8c001b 55%, #B40023 100%);
+  color: #ffffff;
+  border: 2px solid #f59e0b;
+  border-radius: 0.85rem;
+  padding: 1.15rem 1.35rem;
+  box-shadow: 0 16px 40px -8px rgba(180, 0, 35, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.finale-spotlight-animate {
+  animation: finaleSpotlightIn 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .finale-stage-list {
@@ -1147,11 +1179,11 @@ button {
 }
 
 .finale-row-enter {
-  animation: finaleRevealPop 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: finaleRevealPop 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .finale-champion-enter {
-  animation: championGlow 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: championGlow 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 

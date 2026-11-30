@@ -1,5 +1,5 @@
 // Shared client-side quiz state manager for AL MURAFAQA live quiz (Vanilla JS)
-import { sounds } from './sound.js?v=6';
+import { sounds } from './sound.js?v=7';
 import {
   pushQuizStateToFirebase,
   subscribeToFirebaseQuizState,
@@ -8,7 +8,7 @@ import {
   clearAllParticipantsInFirebase,
   removeParticipantInFirebase,
   sortResponses,
-} from './firebase-sync.js?v=6';
+} from './firebase-sync.js?v=7';
 
 const STORAGE_KEY = 'symposium_quiz_state_v3';
 const BROADCAST_CHANNEL = 'symposium_quiz_channel_v3';
@@ -171,10 +171,12 @@ export function computeParticipantStanding(participants, participant) {
   };
 }
 
+const finaleAnchorMap = new Map();
+
 export function computeFinaleStepMs(totalCount) {
-  if (totalCount <= 6) return 1200;
-  if (totalCount <= 12) return 850;
-  return Math.max(350, Math.floor(10000 / totalCount));
+  if (totalCount <= 6) return 1800;
+  if (totalCount <= 12) return 1200;
+  return Math.max(450, Math.floor(12000 / totalCount));
 }
 
 export function sortParticipantsForFinale(participants) {
@@ -200,12 +202,19 @@ export function sortParticipantsForFinale(participants) {
 }
 
 /**
- * Computes progressive reverse-order (last -> 1st) Finale reveal state synced from finale.startedAt.
+ * Computes progressive reverse-order (last -> 1st) Finale reveal state.
+ * Pass { useLocalAnchor: true } in live browsers so client/server clock skew never skips animation.
  */
-export function computeFinaleRevealState(finale, participants, nowMs = Date.now()) {
+export function computeFinaleRevealState(
+  finale,
+  participants,
+  nowMs = Date.now(),
+  { useLocalAnchor = false } = {}
+) {
   const sorted = sortParticipantsForFinale(participants);
   const total = sorted.length;
   if (!finale || !finale.isPublished) {
+    finaleAnchorMap.clear();
     return {
       isPublished: false,
       sorted,
@@ -215,6 +224,7 @@ export function computeFinaleRevealState(finale, participants, nowMs = Date.now(
       isComplete: false,
       latestRevealedId: null,
       latestRevealedRank: null,
+      latestEntry: null,
     };
   }
 
@@ -228,12 +238,21 @@ export function computeFinaleRevealState(finale, participants, nowMs = Date.now(
       isComplete: true,
       latestRevealedId: null,
       latestRevealedRank: null,
+      latestEntry: null,
     };
   }
 
   const lastToFirst = [...sorted].reverse();
   const stepMs = finale.stepMs || computeFinaleStepMs(total);
-  const elapsed = Math.max(0, nowMs - (finale.startedAt || nowMs));
+  let anchorStart = finale.startedAt || nowMs;
+  if (useLocalAnchor) {
+    const key = String(finale.startedAt || 'default');
+    if (!finaleAnchorMap.has(key)) {
+      finaleAnchorMap.set(key, nowMs);
+    }
+    anchorStart = finaleAnchorMap.get(key);
+  }
+  const elapsed = Math.max(0, nowMs - anchorStart);
   const revealedCount = finale.revealAll
     ? total
     : Math.min(total, Math.floor(elapsed / stepMs) + 1);
@@ -251,6 +270,7 @@ export function computeFinaleRevealState(finale, participants, nowMs = Date.now(
     isComplete: revealedCount >= total,
     latestRevealedId: latestEntry ? latestEntry.participant.id : null,
     latestRevealedRank: latestEntry ? latestEntry.rank : null,
+    latestEntry,
   };
 }
 
@@ -269,15 +289,51 @@ export function renderFinaleResultsListHtml(
   }
 
   const safeTotalQ = Math.max(0, Number(totalQuestions) || 0);
+  const spotlightEntry = finaleView.latestEntry;
+  const topHasPoints = (finaleView.sorted[0]?.score || 0) > 0;
+  let spotlightHtml = '';
+  if (spotlightEntry && !finaleView.revealAll) {
+    const sp = spotlightEntry.participant;
+    const isChamp = spotlightEntry.rank === 1 && topHasPoints;
+    const spAnim = latestAnimateId === sp.id ? 'finale-spotlight-animate' : '';
+    const spCorrectHtml =
+      spotlightEntry.correctCount === 0 && spotlightEntry.score > 0
+        ? `Prior rounds &bull; ${spotlightEntry.score} PTS`
+        : `${spotlightEntry.correctCount}${safeTotalQ > 0 ? ` / ${safeTotalQ}` : ''} Correct &bull; ${spotlightEntry.score} PTS`;
+    spotlightHtml = `
+      <div id="finale-spotlight-banner" class="finale-spotlight-card ${spAnim}" style="margin-bottom:0.85rem;">
+        <div style="display:flex;align-items:center;gap:0.85rem;min-width:0;">
+          <div style="width:3rem;height:3rem;border-radius:0.6rem;background:rgba(251,191,36,0.22);border:1px solid #fbbf24;display:flex;align-items:center;justify-content:center;font-size:1.5rem;flex-shrink:0;">
+            ${isChamp ? '🏆' : '📣'}
+          </div>
+          <div style="min-width:0;">
+            <span style="font-size:10px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#fde68a;display:block;">
+              ${isChamp ? 'CHAMPION CROWNED!' : `ANNOUNCING RANK #${spotlightEntry.rank} OF ${finaleView.total}`}
+            </span>
+            <div class="font-serif" style="font-size:1.25rem;font-weight:800;color:#ffffff;line-height:1.25;">
+              ${escapeHtml(sp.name)}
+            </div>
+            <div style="font-size:11px;color:var(--cream);opacity:0.9;">
+              ${escapeHtml(sp.teamName)}
+            </div>
+          </div>
+        </div>
+        <div style="padding:0.45rem 0.85rem;border-radius:0.5rem;background:rgba(255,255,255,0.14);border:1px solid rgba(252,240,214,0.35);font-size:12px;font-weight:800;color:#fde68a;">
+          ${spCorrectHtml}
+        </div>
+      </div>
+    `;
+  }
 
   return `
+    ${spotlightHtml}
     <div class="finale-stage-list">
       ${finaleView.displayRows
         .map((entry) => {
           const p = entry.participant;
-          const isFirst = entry.rank === 1 && (finaleView.sorted[0]?.score || 0) > 0;
-          const isSecond = entry.rank === 2 && (finaleView.sorted[0]?.score || 0) > 0;
-          const isThird = entry.rank === 3 && (finaleView.sorted[0]?.score || 0) > 0;
+          const isFirst = entry.rank === 1 && topHasPoints;
+          const isSecond = entry.rank === 2 && topHasPoints;
+          const isThird = entry.rank === 3 && topHasPoints;
           const isSelf = highlightParticipantId && p.id === highlightParticipantId;
           const isNewlyRevealed = latestAnimateId && p.id === latestAnimateId;
 
@@ -312,6 +368,26 @@ export function renderFinaleResultsListHtml(
           const badgeColor = isFirst ? '#000000' : isSecond || isThird ? '#ffffff' : 'var(--crimson)';
           const accuracyPct =
             safeTotalQ > 0 ? Math.min(100, Math.round((entry.correctCount / safeTotalQ) * 100)) : 0;
+          const isLegacyScoreOnly = entry.correctCount === 0 && entry.score > 0;
+          const correctBadgeHtml = isLegacyScoreOnly
+            ? `
+                <div style="padding:0.35rem 0.7rem;border-radius:0.45rem;background:var(--cream-soft);border:1px solid var(--border);color:var(--ink-muted);text-align:center;">
+                  <div style="font-size:11px;font-weight:700;">★ Score Verified</div>
+                  <div style="font-size:10px;opacity:0.85;">Prior round points</div>
+                </div>
+              `
+            : `
+                <div style="padding:0.35rem 0.7rem;border-radius:0.45rem;background:var(--success-bg);border:1px solid rgba(21,128,61,0.3);color:#14532d;text-align:center;">
+                  <div style="font-size:12px;font-weight:800;">
+                    ✓ ${entry.correctCount}${safeTotalQ > 0 ? ` / ${safeTotalQ}` : ''} Correct
+                  </div>
+                  ${
+                    safeTotalQ > 0
+                      ? `<div style="font-size:10px;opacity:0.85;">${accuracyPct}% accuracy</div>`
+                      : ''
+                  }
+                </div>
+              `;
 
           return `
             <div class="finale-row ${rankClass} ${selfClass} ${animClass}" data-finale-pid="${escapeHtml(p.id)}">
@@ -347,16 +423,7 @@ export function renderFinaleResultsListHtml(
               </div>
 
               <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
-                <div style="padding:0.35rem 0.7rem;border-radius:0.45rem;background:var(--success-bg);border:1px solid rgba(21,128,61,0.3);color:#14532d;text-align:center;">
-                  <div style="font-size:12px;font-weight:800;">
-                    ✓ ${entry.correctCount}${safeTotalQ > 0 ? ` / ${safeTotalQ}` : ''} Correct
-                  </div>
-                  ${
-                    safeTotalQ > 0
-                      ? `<div style="font-size:10px;opacity:0.85;">${accuracyPct}% accuracy</div>`
-                      : ''
-                  }
-                </div>
+                ${correctBadgeHtml}
 
                 <div style="text-align:right;min-width:4.5rem;">
                   <div class="font-serif" style="font-size:${isFirst ? '1.5rem' : '1.25rem'};font-weight:800;color:var(--crimson);line-height:1;">

@@ -7,8 +7,9 @@ import {
   renderFinaleResultsListHtml,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=6';
-import { sortResponses } from './firebase-sync.js?v=6';
+} from './quiz-store.js?v=7';
+import { sortResponses } from './firebase-sync.js?v=7';
+import { sounds } from './sound.js?v=7';
 
 const store = createQuizStore({ isAdmin: false });
 
@@ -134,14 +135,14 @@ function renderPodiumCard(participant, rank, state, currentQuestion, awardMap) {
 
 function syncScoreboardFinaleTimer(state) {
   const view = state.finale?.isPublished
-    ? computeFinaleRevealState(state.finale, state.participants)
+    ? computeFinaleRevealState(state.finale, state.participants, Date.now(), { useLocalAnchor: true })
     : null;
   if (view && view.isPublished && !view.isComplete) {
     if (!finaleTimer) {
       finaleTimer = setInterval(() => {
         const s = store.getState();
         const v = s.finale?.isPublished
-          ? computeFinaleRevealState(s.finale, s.participants)
+          ? computeFinaleRevealState(s.finale, s.participants, Date.now(), { useLocalAnchor: true })
           : null;
         if (!v || !v.isPublished || v.isComplete) {
           clearInterval(finaleTimer);
@@ -160,7 +161,7 @@ function render(state, currentQuestion) {
   syncScoreboardFinaleTimer(state);
   const isFullscreen = Boolean(document.fullscreenElement);
   const finaleView = state.finale?.isPublished
-    ? computeFinaleRevealState(state.finale, state.participants)
+    ? computeFinaleRevealState(state.finale, state.participants, Date.now(), { useLocalAnchor: true })
     : null;
 
   const renderKey = JSON.stringify({
@@ -201,6 +202,10 @@ function render(state, currentQuestion) {
     }
     const latestAnimateId =
       finaleView.revealedCount > lastScoreboardRevCount ? finaleView.latestRevealedId : null;
+    if (finaleView.revealedCount > lastScoreboardRevCount) {
+      if (finaleView.isComplete) sounds.playAward();
+      else sounds.playUnlock();
+    }
     lastScoreboardRevCount = finaleView.revealedCount;
 
     if (

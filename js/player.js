@@ -8,8 +8,9 @@ import {
   renderFinaleResultsListHtml,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=6';
-import { sortResponses } from './firebase-sync.js?v=6';
+} from './quiz-store.js?v=7';
+import { sortResponses } from './firebase-sync.js?v=7';
+import { sounds } from './sound.js?v=7';
 
 const USER_STORAGE_KEY = 'symposium_user_profile';
 const store = createQuizStore({ isAdmin: false });
@@ -192,6 +193,8 @@ function renderRegistrationView(state) {
       chestNo: trimmedChestNo,
       teamName: formattedTeam,
       score: active?.score || 0,
+      correctCount: active?.correctCount || 0,
+      correctQuestions: active?.correctQuestions || {},
       joinedAt: Math.max(Date.now(), cloudFloor + 1),
     };
 
@@ -275,14 +278,14 @@ function renderParticipantRankCardHtml(standing) {
 
 function syncPlayerFinaleTimer(state) {
   const view = state.finale?.isPublished
-    ? computeFinaleRevealState(state.finale, state.participants)
+    ? computeFinaleRevealState(state.finale, state.participants, Date.now(), { useLocalAnchor: true })
     : null;
   if (view && view.isPublished && !view.isComplete) {
     if (!playerFinaleTimer) {
       playerFinaleTimer = setInterval(() => {
         const s = store.getState();
         const v = s.finale?.isPublished
-          ? computeFinaleRevealState(s.finale, s.participants)
+          ? computeFinaleRevealState(s.finale, s.participants, Date.now(), { useLocalAnchor: true })
           : null;
         if (!v || !v.isPublished || v.isComplete) {
           clearInterval(playerFinaleTimer);
@@ -302,7 +305,7 @@ function renderArenaView(state, currentQuestion) {
   const activeParticipant = getActiveParticipant(state);
   const standing = computeParticipantStanding(state.participants, activeParticipant);
   const finaleView = state.finale?.isPublished
-    ? computeFinaleRevealState(state.finale, state.participants)
+    ? computeFinaleRevealState(state.finale, state.participants, Date.now(), { useLocalAnchor: true })
     : null;
   const existingResponse = activeParticipant
     ? state.responses.find((r) => r.participantId === activeParticipant.id)
@@ -423,6 +426,10 @@ function renderArenaView(state, currentQuestion) {
     }
     const latestAnimateId =
       finaleView.revealedCount > lastPlayerFinaleRevCount ? finaleView.latestRevealedId : null;
+    if (finaleView.revealedCount > lastPlayerFinaleRevCount) {
+      if (finaleView.isComplete) sounds.playAward();
+      else sounds.playUnlock();
+    }
     lastPlayerFinaleRevCount = finaleView.revealedCount;
 
     if (
@@ -444,6 +451,7 @@ function renderArenaView(state, currentQuestion) {
 
     const totalQ = state.questions.length;
     const myCorrectCount = activeParticipant?.correctCount || 0;
+    const isLegacyScore = myCorrectCount === 0 && standing.score > 0;
     const medal =
       standing.topScore > 0
         ? standing.rank === 1
@@ -456,7 +464,7 @@ function renderArenaView(state, currentQuestion) {
         : `#${standing.rank}`;
 
     mainBodyHtml = `
-      <div class="fade-in-slide" style="display:flex;flex-direction:column;gap:1.25rem;width:100%;">
+      <div style="display:flex;flex-direction:column;gap:1.25rem;width:100%;">
         <div id="player-finale-summary" class="card" style="padding:1.35rem;border:2px solid ${standing.rank === 1 && standing.topScore > 0 ? '#f59e0b' : 'var(--crimson)'};background:linear-gradient(135deg,#fffaf0 0%,#ffffff 100%);display:flex;flex-direction:column;gap:0.9rem;">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
             <span class="academic-chip">🏆 OFFICIAL QUIZ FINALE</span>
@@ -481,10 +489,17 @@ function renderArenaView(state, currentQuestion) {
             </div>
 
             <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
-              <div style="padding:0.55rem 0.9rem;border-radius:0.5rem;background:var(--success-bg);border:1px solid rgba(21,128,61,0.35);color:#14532d;text-align:center;">
-                <div class="font-serif" style="font-size:1.15rem;font-weight:800;">✓ ${myCorrectCount}${totalQ > 0 ? ` / ${totalQ}` : ''}</div>
-                <div style="font-size:10px;font-weight:700;text-transform:uppercase;">CORRECT ANSWERS</div>
-              </div>
+              ${
+                isLegacyScore
+                  ? `<div style="padding:0.55rem 0.9rem;border-radius:0.5rem;background:var(--cream-soft);border:1px solid var(--border);color:var(--ink-muted);text-align:center;">
+                      <div class="font-serif" style="font-size:1.05rem;font-weight:800;">★ Verified</div>
+                      <div style="font-size:10px;font-weight:700;text-transform:uppercase;">PRIOR ROUNDS</div>
+                    </div>`
+                  : `<div style="padding:0.55rem 0.9rem;border-radius:0.5rem;background:var(--success-bg);border:1px solid rgba(21,128,61,0.35);color:#14532d;text-align:center;">
+                      <div class="font-serif" style="font-size:1.15rem;font-weight:800;">✓ ${myCorrectCount}${totalQ > 0 ? ` / ${totalQ}` : ''}</div>
+                      <div style="font-size:10px;font-weight:700;text-transform:uppercase;">CORRECT ANSWERS</div>
+                    </div>`
+              }
               <div style="padding:0.55rem 0.9rem;border-radius:0.5rem;background:#ffffff;border:1px solid var(--border);text-align:center;">
                 <div class="font-serif" style="font-size:1.15rem;font-weight:800;color:var(--crimson);">${standing.score} PTS</div>
                 <div style="font-size:10px;font-weight:700;color:var(--ink-muted);text-transform:uppercase;">FINAL SCORE</div>

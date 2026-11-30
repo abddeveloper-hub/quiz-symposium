@@ -5,8 +5,8 @@ import {
   computeFinaleRevealState,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=6';
-import { sortResponses } from './firebase-sync.js?v=6';
+} from './quiz-store.js?v=7';
+import { sortResponses } from './firebase-sync.js?v=7';
 
 const store = createQuizStore({ isAdmin: true });
 const PUBLIC_GITHUB_URL = 'https://abddeveloper-hub.github.io/quiz-symposium/';
@@ -523,7 +523,9 @@ function renderLiveTabHtml(state, currentQuestion) {
   const showNextLaunchPrimary = state.status === 'REVEALED' && hasNextQuestion;
   const isFinaleReady = !hasNextQuestion && state.status === 'REVEALED' && state.questions.length > 0;
   const finalePublished = Boolean(state.finale?.isPublished);
-  const finaleView = finalePublished ? computeFinaleRevealState(state.finale, state.participants) : null;
+  const finaleView = finalePublished
+    ? computeFinaleRevealState(state.finale, state.participants, Date.now(), { useLocalAnchor: true })
+    : null;
   const nextQuestionNum = state.currentQuestionIndex + 2;
 
   const unlockLabel =
@@ -846,14 +848,14 @@ function renderModalsHtml() {
 
 function syncAdminFinaleTimer(state) {
   const view = state.finale?.isPublished
-    ? computeFinaleRevealState(state.finale, state.participants)
+    ? computeFinaleRevealState(state.finale, state.participants, Date.now(), { useLocalAnchor: true })
     : null;
   if (view && view.isPublished && !view.isComplete) {
     if (!finaleTimer) {
       finaleTimer = setInterval(() => {
         const s = store.getState();
         const v = s.finale?.isPublished
-          ? computeFinaleRevealState(s.finale, s.participants)
+          ? computeFinaleRevealState(s.finale, s.participants, Date.now(), { useLocalAnchor: true })
           : null;
         if (!v || !v.isPublished || v.isComplete) {
           clearInterval(finaleTimer);
@@ -871,7 +873,7 @@ function syncAdminFinaleTimer(state) {
 function render(state, currentQuestion) {
   syncAdminFinaleTimer(state);
   const finaleView = state.finale?.isPublished
-    ? computeFinaleRevealState(state.finale, state.participants)
+    ? computeFinaleRevealState(state.finale, state.participants, Date.now(), { useLocalAnchor: true })
     : null;
 
   const renderKey = JSON.stringify({

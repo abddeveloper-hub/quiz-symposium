@@ -6,11 +6,13 @@ import {
   computeRoundAwards,
   computeFinaleRevealState,
   renderFinaleResultsListHtml,
+  getShuffledOptionsForParticipant,
+  getServerNow,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=9';
-import { sortResponses } from './firebase-sync.js?v=9';
-import { sounds } from './sound.js?v=9';
+} from './quiz-store.js?v=10';
+import { sortResponses } from './firebase-sync.js?v=10';
+import { sounds } from './sound.js?v=10';
 
 const USER_STORAGE_KEY = 'symposium_user_profile';
 const store = createQuizStore({ isAdmin: false });
@@ -42,6 +44,10 @@ let playerFinaleTimer = null;
 let lastPlayerFinaleStarted = null;
 let lastPlayerFinaleRevCount = 0;
 let lastPlayerFinaleConfettiKey = '';
+let focusWarningMessage = '';
+let lastFocusRoundKey = '';
+let lastFocusReportAt = 0;
+let registrationNotice = '';
 
 try {
   const saved = localStorage.getItem(USER_STORAGE_KEY);
@@ -64,6 +70,10 @@ function renderRegistrationView(state) {
   const nameVal = escapeHtml(currentUser?.name || '');
   const teamVal = escapeHtml(currentUser?.team || '');
   const chestNoVal = escapeHtml(currentUser?.chestNo || '');
+  const isAlreadyRegistered = Boolean(
+    currentUser && state.participants.some((p) => p.id === currentUser.id)
+  );
+  const isSignUpBlocked = Boolean(state.roomLocked && !isAlreadyRegistered);
 
   app.innerHTML = `
     <div class="page-shell bg-academic-grid" style="padding:1rem 1.25rem;">
@@ -79,9 +89,9 @@ function renderRegistrationView(state) {
         </div>
 
         <div class="header-actions">
-          <div class="academic-status-indicator" style="display:inline-flex;">
-            <span class="status-dot animate-pulse"></span>
-            <span class="font-label-sm" style="color:var(--crimson);">PORTAL OPEN</span>
+          <div class="academic-status-indicator" style="display:inline-flex;${isSignUpBlocked ? 'border-color:var(--crimson);background:var(--crimson-tint);' : ''}">
+            ${isSignUpBlocked ? '' : '<span class="status-dot animate-pulse"></span>'}
+            <span class="font-label-sm" style="color:var(--crimson);">${isSignUpBlocked ? '🔒 ROOM LOCKED' : 'PORTAL OPEN'}</span>
           </div>
           <button id="btn-sound-toggle" class="${state.soundEnabled ? 'btn-outline' : 'btn-soft'}" style="padding:0.55rem;" title="Toggle Sound">
             ${state.soundEnabled ? ICONS.volOn : ICONS.volOff}
@@ -102,47 +112,80 @@ function renderRegistrationView(state) {
                 <span class="academic-chip">CANDIDATE REGISTRATION</span>
                 <span style="font-size:11px;color:var(--ink-muted);font-weight:700;">&bull; LIVE QUIZ</span>
               </div>
-              <div class="scholarly-callout" style="font-size:0.875rem;line-height:1.5;">
-                &ldquo;Please enter your full name, team name, and chest no to join the live quiz arena.&rdquo;
-              </div>
-            </div>
-
-            <form id="signin-form" style="display:flex;flex-direction:column;gap:1.15rem;">
-            <div>
-              <label class="font-label-md" style="display:block;color:var(--ink-muted);margin-bottom:0.4rem;">
-                Candidate Full Name <span style="color:var(--crimson);">*</span>
-              </label>
-              <input id="input-name" type="text" required autofocus value="${nameVal}" placeholder="e.g. Abdul Wahid" class="input-field" />
-            </div>
-
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:1rem;">
-              <div>
-                <label class="font-label-md" style="display:block;color:var(--ink-muted);margin-bottom:0.4rem;">
-                  TEAM NAME <span style="color:var(--crimson);">*</span>
-                </label>
-                <input id="input-team" type="text" required value="${teamVal}" placeholder="e.g. Team Alpha" class="input-field" />
-              </div>
-              <div>
-                <label class="font-label-md" style="display:block;color:var(--ink-muted);margin-bottom:0.4rem;">
-                  CHEST NO <span style="color:var(--crimson);">*</span>
-                </label>
-                <input id="input-chest-no" type="text" required value="${chestNoVal}" placeholder="e.g. 05" class="input-field" />
-              </div>
-            </div>
-
-            <div style="padding-top:0.35rem;">
-              <button type="submit" class="btn-crimson" style="width:100%;padding:0.95rem 1.5rem;font-size:0.9rem;letter-spacing:0.06em;">
-                <span>ENTER QUIZ ARENA</span>
-                ${ICONS.arrow}
-              </button>
+              ${
+                isSignUpBlocked
+                  ? `
+                    <div id="room-locked-notice" class="scholarly-callout" style="font-size:0.875rem;line-height:1.55;border-left-color:var(--crimson);background:var(--crimson-tint);color:#7a0014;">
+                      <strong>🔒 Registration Locked by Moderator</strong>
+                      <div style="margin-top:0.3rem;">New participant sign-ups are closed while the session is in progress. Please contact the quiz moderator if you need access.</div>
+                    </div>
+                  `
+                  : `
+                    <div class="scholarly-callout" style="font-size:0.875rem;line-height:1.5;">
+                      &ldquo;Please enter your full name, team name, and chest no to join the live quiz arena.&rdquo;
+                    </div>
+                  `
+              }
+              ${
+                registrationNotice
+                  ? `<div id="registration-error-msg" style="margin-top:0.75rem;padding:0.65rem 0.85rem;border-radius:0.375rem;background:var(--crimson-tint);border:1px solid var(--crimson);color:#7a0014;font-size:12px;font-weight:700;">${escapeHtml(registrationNotice)}</div>`
+                  : ''
+              }
             </div>
 
             ${
-              currentUser && isEditingProfile
-                ? `<button type="button" id="btn-cancel-edit" style="background:none;border:none;color:var(--ink-muted);text-decoration:underline;font-size:12px;cursor:pointer;padding-top:0.25rem;">Cancel edits and return to quiz</button>`
-                : ''
+              isSignUpBlocked
+                ? `
+                  <div style="display:flex;flex-direction:column;gap:0.75rem;">
+                    <a href="./scores/" target="_blank" rel="noopener noreferrer" class="btn-outline" style="width:100%;padding:0.85rem 1.25rem;text-decoration:none;text-align:center;">
+                      <span>Watch Public Scoreboard</span>
+                    </a>
+                    ${
+                      currentUser && isEditingProfile
+                        ? `<button type="button" id="btn-cancel-edit" style="background:none;border:none;color:var(--ink-muted);text-decoration:underline;font-size:12px;cursor:pointer;padding-top:0.25rem;">Cancel edits and return to quiz</button>`
+                        : ''
+                    }
+                  </div>
+                `
+                : `
+                  <form id="signin-form" style="display:flex;flex-direction:column;gap:1.15rem;">
+                  <div>
+                    <label class="font-label-md" style="display:block;color:var(--ink-muted);margin-bottom:0.4rem;">
+                      Candidate Full Name <span style="color:var(--crimson);">*</span>
+                    </label>
+                    <input id="input-name" type="text" required autofocus value="${nameVal}" placeholder="e.g. Abdul Wahid" class="input-field" />
+                  </div>
+
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:1rem;">
+                    <div>
+                      <label class="font-label-md" style="display:block;color:var(--ink-muted);margin-bottom:0.4rem;">
+                        TEAM NAME <span style="color:var(--crimson);">*</span>
+                      </label>
+                      <input id="input-team" type="text" required value="${teamVal}" placeholder="e.g. Team Alpha" class="input-field" />
+                    </div>
+                    <div>
+                      <label class="font-label-md" style="display:block;color:var(--ink-muted);margin-bottom:0.4rem;">
+                        CHEST NO <span style="color:var(--crimson);">*</span>
+                      </label>
+                      <input id="input-chest-no" type="text" required value="${chestNoVal}" placeholder="e.g. 05" class="input-field" />
+                    </div>
+                  </div>
+
+                  <div style="padding-top:0.35rem;">
+                    <button type="submit" class="btn-crimson" style="width:100%;padding:0.95rem 1.5rem;font-size:0.9rem;letter-spacing:0.06em;">
+                      <span>ENTER QUIZ ARENA</span>
+                      ${ICONS.arrow}
+                    </button>
+                  </div>
+
+                  ${
+                    currentUser && isEditingProfile
+                      ? `<button type="button" id="btn-cancel-edit" style="background:none;border:none;color:var(--ink-muted);text-decoration:underline;font-size:12px;cursor:pointer;padding-top:0.25rem;">Cancel edits and return to quiz</button>`
+                      : ''
+                  }
+                  </form>
+                `
             }
-            </form>
           </div>
         </div>
       </main>
@@ -162,6 +205,7 @@ function renderRegistrationView(state) {
   document.getElementById('btn-sound-toggle')?.addEventListener('click', () => store.toggleSound());
   document.getElementById('btn-cancel-edit')?.addEventListener('click', () => {
     isEditingProfile = false;
+    registrationNotice = '';
     lastLayoutSignature = '';
     render(store.getState(), store.getCurrentQuestion());
   });
@@ -195,11 +239,18 @@ function renderRegistrationView(state) {
       score: active?.score || 0,
       correctCount: active?.correctCount || 0,
       correctQuestions: active?.correctQuestions || {},
-      joinedAt: Math.max(Date.now(), cloudFloor + 1),
+      joinedAt: Math.max(getServerNow(), cloudFloor + 1),
     };
 
+    const regResult = store.registerParticipant(newProfile);
+    if (regResult && regResult.ok === false) {
+      registrationNotice = 'Room registration is currently locked by the moderator.';
+      render(store.getState(), store.getCurrentQuestion());
+      return;
+    }
+
+    registrationNotice = '';
     localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(newProfile));
-    store.registerParticipant(newProfile);
     currentUser = newProfile;
     hasReSyncedProfile = true;
     isEditingProfile = false;
@@ -358,6 +409,12 @@ function renderArenaView(state, currentQuestion) {
       state.status === 'REVEALED') &&
     state.questions.length > 0;
 
+  const currentFocusKey = `${state.currentQuestionIndex}-${state.questionLaunchedAt || 'none'}`;
+  if (isRoundConcealed || currentFocusKey !== lastFocusRoundKey) {
+    lastFocusRoundKey = currentFocusKey;
+    focusWarningMessage = '';
+  }
+
   // Fast partial update if only countdown seconds ticked while LIVE
   const layoutSignature = JSON.stringify({
     view: 'arena',
@@ -371,6 +428,10 @@ function renderArenaView(state, currentQuestion) {
     topScore: standing.topScore,
     standbyRank: showStandbyRank,
     speedBonus: state.speedBonusEnabled !== false,
+    shuffleOptions: Boolean(state.shuffleOptions),
+    focusShield: state.focusShieldEnabled !== false,
+    focusWarn: focusWarningMessage,
+    tabSwitches: activeParticipant?.tabSwitchCount || 0,
     finalePub: Boolean(finaleView?.isPublished),
     finaleRev: finaleView?.revealedCount || 0,
     finaleDone: Boolean(finaleView?.isComplete),
@@ -578,7 +639,18 @@ function renderArenaView(state, currentQuestion) {
       </div>
     `;
   } else if (isRoundActive) {
-    const opts = currentQuestion?.options || [];
+    const isShuffled = Boolean(state.shuffleOptions);
+    const opts = getShuffledOptionsForParticipant(
+      currentQuestion,
+      activeParticipant?.id || currentUser?.id,
+      isShuffled
+    );
+    const selectedOptObj = selectedOptionId
+      ? (currentQuestion?.options || []).find((o) => o.id === selectedOptionId) || null
+      : null;
+    const correctOptObj = currentQuestion?.correctOptionId
+      ? (currentQuestion?.options || []).find((o) => o.id === currentQuestion.correctOptionId) || null
+      : null;
     const gridClass =
       opts.length === 1
         ? 'cols-1'
@@ -589,7 +661,7 @@ function renderArenaView(state, currentQuestion) {
         : 'cols-2';
 
     const optionsHtml = opts
-      .map((opt) => {
+      .map((opt, displayIdx) => {
         const isSelected = selectedOptionId === opt.id;
         const isCorrectOpt = isRevealed && opt.id === currentQuestion?.correctOptionId;
         const isWrongOpt = isRevealed && isSelected && opt.id !== currentQuestion?.correctOptionId;
@@ -622,11 +694,13 @@ function renderArenaView(state, currentQuestion) {
           rightIcon = `<div class="option-status-icon" style="background:var(--crimson);color:#ffffff;">${ICONS.x}</div>`;
         }
 
+        const badgeLabel = isShuffled ? String(displayIdx + 1) : escapeHtml(opt.id);
+
         return `
           <button type="button" class="${classes}" data-option-id="${escapeHtml(opt.id)}" ${isDisabled ? 'disabled' : ''}>
             <div style="display:flex;align-items:center;gap:0.85rem;min-width:0;">
-              <span class="option-badge">${escapeHtml(opt.id)}</span>
-              <span style="font-size:0.98rem;font-weight:600;line-height:1.35;word-break:break-word;">${escapeHtml(opt.text)}</span>
+              <span class="option-badge">${badgeLabel}</span>
+              <span dir="auto" style="font-size:0.98rem;font-weight:600;line-height:1.35;word-break:break-word;">${escapeHtml(opt.text)}</span>
             </div>
             ${rightIcon}
           </button>
@@ -637,13 +711,16 @@ function renderArenaView(state, currentQuestion) {
     let bannerHtml = '';
     if (isAnswered && !isRevealed) {
       const isSelectedCorrect = selectedOptionId === currentQuestion?.correctOptionId;
+      const choiceText = isShuffled
+        ? `&ldquo;${escapeHtml(selectedOptObj?.text || selectedOptionId)}&rdquo;`
+        : `Option ${escapeHtml(selectedOptionId)}`;
       if (isSelectedCorrect) {
         bannerHtml = `
           <div class="fade-in-slide" style="padding:1rem 1.25rem;border-radius:0.65rem;border:1.5px solid var(--success);background:var(--success-bg);color:#14532d;display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
             <div style="display:flex;align-items:center;gap:0.65rem;">
               <span style="color:var(--success);display:flex;">${ICONS.checkCircle}</span>
               <div style="font-size:0.88rem;line-height:1.4;">
-                <strong>Answer Accepted! Option ${escapeHtml(selectedOptionId)} is Correct.</strong>
+                <strong>Answer Accepted! ${choiceText} is Correct.</strong>
                 <div style="font-size:0.78rem;opacity:0.9;">Locked in &mdash; ${state.speedBonusEnabled !== false ? 'base points + speed bonus (+10/+8/+6/+4/+3/+1)' : 'points and winner'} will finalize when the timer finishes.</div>
               </div>
             </div>
@@ -659,7 +736,7 @@ function renderArenaView(state, currentQuestion) {
               <span style="color:var(--crimson);display:flex;">${ICONS.alert}</span>
               <div style="font-size:0.88rem;line-height:1.4;">
                 <strong>Not the correct answer.</strong>
-                <div style="font-size:0.78rem;opacity:0.92;">Your choice (Option ${escapeHtml(selectedOptionId)}) cannot be changed. The correct answer will be shown after the timer finishes.</div>
+                <div style="font-size:0.78rem;opacity:0.92;">Your choice (${choiceText}) cannot be changed. The correct answer will be shown after the timer finishes.</div>
               </div>
             </div>
             <span class="font-label-sm" style="color:var(--crimson);font-weight:800;">
@@ -703,6 +780,10 @@ function renderArenaView(state, currentQuestion) {
         `
         : '';
 
+      const correctRevealLabel = isShuffled
+        ? `${escapeHtml(correctOptObj?.text || currentQuestion?.correctOptionId)}`
+        : `Option ${escapeHtml(currentQuestion?.correctOptionId)}`;
+
       bannerHtml = `
         <div class="fade-in-slide" style="padding:1.35rem;border-radius:0.75rem;border:1.5px solid ${boxBorder};background:${boxBg};color:${boxText};display:flex;flex-direction:column;gap:0.85rem;">
           <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem;">
@@ -718,13 +799,22 @@ function renderArenaView(state, currentQuestion) {
               }
             </div>
             <div style="font-size:12px;">
-              Correct Answer: <strong class="font-serif" style="font-size:1rem;text-decoration:underline;">Option ${escapeHtml(currentQuestion?.correctOptionId)}</strong>
+              Correct Answer: <strong class="font-serif" dir="auto" style="font-size:1rem;text-decoration:underline;">${correctRevealLabel}</strong>
             </div>
           </div>
           ${winnerBanner}
         </div>
       `;
     }
+
+    const focusAlertHtml = focusWarningMessage
+      ? `
+        <div id="player-focus-warning" class="fade-in-slide" style="padding:0.8rem 1rem;border-radius:0.55rem;border:1.5px solid #dc2626;background:#fef2f2;color:#991b1b;font-size:0.82rem;font-weight:700;display:flex;align-items:center;gap:0.6rem;">
+          <span>🛡</span>
+          <span>${escapeHtml(focusWarningMessage)}</span>
+        </div>
+      `
+      : '';
 
     const instructionText =
       state.status === 'LIVE' && !isAnswered
@@ -741,13 +831,17 @@ function renderArenaView(state, currentQuestion) {
               <span class="academic-chip">Question #${state.currentQuestionIndex + 1}</span>
               <span class="font-label-sm" style="color:var(--ink-muted);">${escapeHtml(currentQuestion?.category || 'General')}</span>
               <span class="font-serif" style="color:var(--crimson);font-weight:700;font-size:12px;">+${currentQuestion?.points || 10} PTS</span>
+              ${isShuffled ? '<span style="font-size:10px;font-weight:700;padding:0.15rem 0.45rem;border-radius:0.25rem;background:var(--cream-soft);border:1px solid var(--border);color:var(--ink-muted);">🔀 Shuffled</span>' : ''}
+              ${state.focusShieldEnabled !== false && state.status === 'LIVE' ? '<span style="font-size:10px;font-weight:700;padding:0.15rem 0.45rem;border-radius:0.25rem;background:var(--success-bg);border:1px solid rgba(21,128,61,0.28);color:#14532d;">🛡 Focus Monitored</span>' : ''}
             </div>
-            <h1 class="font-headline-lg" style="color:var(--ink);">${escapeHtml(currentQuestion?.text)}</h1>
+            <h1 class="font-headline-lg" dir="auto" style="color:var(--ink);">${escapeHtml(currentQuestion?.text)}</h1>
           </div>
           <div id="player-timer-slot">
             ${renderTimerRingHtml(state.remainingSeconds, currentQuestion?.timerSeconds || 30, 92, 7)}
           </div>
         </div>
+
+        ${focusAlertHtml}
 
         ${bannerHtml}
 
@@ -879,7 +973,17 @@ function render(state, currentQuestion) {
     } else if (store.isCloudSynced() && !hasReSyncedProfile) {
       hasReSyncedProfile = true;
       if (!state.participants.some((p) => p.id === currentUser.id)) {
-        store.registerParticipant(currentUser);
+        const res = store.registerParticipant(currentUser);
+        if (res && res.ok === false) {
+          try {
+            localStorage.removeItem(USER_STORAGE_KEY);
+          } catch {}
+          currentUser = null;
+          isEditingProfile = false;
+          hasReSyncedProfile = false;
+          registrationNotice = 'Room registration is locked by the moderator.';
+          lastLayoutSignature = '';
+        }
       }
     }
   }
@@ -891,5 +995,29 @@ function render(state, currentQuestion) {
     renderArenaView(state, currentQuestion);
   }
 }
+
+function handleFocusLoss() {
+  const st = store.getState();
+  if (!currentUser || isEditingProfile) return;
+  if (st.focusShieldEnabled === false || st.status !== 'LIVE') return;
+  const participant = getActiveParticipant(st);
+  if (!participant) return;
+  if (st.responses.some((r) => r.participantId === participant.id)) return;
+
+  const nowMs = Date.now();
+  if (nowMs - lastFocusReportAt < 1500) return;
+  lastFocusReportAt = nowMs;
+
+  const q = store.getCurrentQuestion();
+  store.reportTabSwitch(participant.id, q?.id || `idx-${st.currentQuestionIndex}`);
+  focusWarningMessage =
+    'Focus Shield Alert: Leaving the quiz tab while a question is live is reported to the moderator.';
+  render(store.getState(), store.getCurrentQuestion());
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) handleFocusLoss();
+});
+window.addEventListener('blur', handleFocusLoss);
 
 store.subscribe(render);

@@ -5,8 +5,8 @@ import {
   computeFinaleRevealState,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=9';
-import { sortResponses } from './firebase-sync.js?v=9';
+} from './quiz-store.js?v=10';
+import { sortResponses } from './firebase-sync.js?v=10';
 
 const store = createQuizStore({ isAdmin: true });
 const PUBLIC_GITHUB_URL = 'https://abddeveloper-hub.github.io/quiz-symposium/';
@@ -242,6 +242,11 @@ function forceFullRender() {
 function renderLiveTabHtml(state, currentQuestion) {
   const sortedResponses = sortResponses(state.responses);
   const speedBonusEnabled = state.speedBonusEnabled !== false;
+  const roomLocked = Boolean(state.roomLocked);
+  const shuffleOptions = Boolean(state.shuffleOptions);
+  const focusShieldEnabled = state.focusShieldEnabled !== false;
+  const participantById = new Map(state.participants.map((p) => [p.id, p]));
+  const flaggedCount = state.participants.filter((p) => (p.tabSwitchCount || 0) > 0).length;
   const roundAwards = currentQuestion
     ? computeRoundAwards(currentQuestion, sortedResponses, speedBonusEnabled)
     : [];
@@ -418,9 +423,14 @@ function renderLiveTabHtml(state, currentQuestion) {
                     #${i + 1}
                   </span>
                   <div>
-                    <div style="display:flex;align-items:center;gap:0.4rem;">
+                    <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
                       <strong>${escapeHtml(resp.participantName)}</strong>
                       ${isWinner ? `<span style="font-size:9px;font-weight:800;padding:0.1rem 0.35rem;border-radius:0.25rem;background:#fbbf24;color:#000;display:inline-flex;align-items:center;gap:0.2rem;">${ICONS.crown} WINNER</span>` : ''}
+                      ${
+                        (participantById.get(resp.participantId)?.tabSwitchCount || 0) > 0
+                          ? `<span style="font-size:9px;font-weight:800;padding:0.1rem 0.4rem;border-radius:9999px;background:#fef2f2;border:1px solid #f87171;color:#b91c1c;">⚠ Left Tab ×${participantById.get(resp.participantId).tabSwitchCount}</span>`
+                          : ''
+                      }
                     </div>
                     <div style="display:flex;align-items:center;gap:0.5rem;margin-top:2px;">
                       <span style="font-size:10px;color:var(--ink-muted);">${escapeHtml(resp.teamName)}</span>
@@ -470,9 +480,14 @@ function renderLiveTabHtml(state, currentQuestion) {
                     ${medal}
                   </span>
                   <div>
-                    <div style="display:flex;align-items:center;gap:0.4rem;font-weight:700;color:var(--ink);">
+                    <div style="display:flex;align-items:center;gap:0.4rem;font-weight:700;color:var(--ink);flex-wrap:wrap;">
                       <span>${escapeHtml(p.name)}</span>
                       ${responded ? '<span style="width:7px;height:7px;border-radius:9999px;background:var(--success);display:inline-block;" title="Answered"></span>' : ''}
+                      ${
+                        (p.tabSwitchCount || 0) > 0
+                          ? `<button type="button" data-clear-flag="${escapeHtml(p.id)}" data-participant-name="${escapeHtml(p.name)}" title="Tab-switch detected while live — click to clear alert" style="font-size:9px;font-weight:800;padding:0.12rem 0.45rem;border-radius:9999px;background:#fef2f2;border:1px solid #f87171;color:#b91c1c;cursor:pointer;">⚠ Left Tab ×${p.tabSwitchCount}</button>`
+                          : ''
+                      }
                     </div>
                     <span style="font-size:10px;color:var(--ink-muted);">${escapeHtml(p.teamName)} &bull; <strong style="color:var(--success);">${p.correctCount || 0}/${state.questions.length} correct</strong></span>
                   </div>
@@ -627,7 +642,7 @@ function renderLiveTabHtml(state, currentQuestion) {
           </div>
 
           <div style="padding-top:0.65rem;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--ink-muted);flex-wrap:wrap;gap:0.5rem;">
-            <div style="display:flex;align-items:center;gap:0.9rem;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap;">
               <button type="button" id="admin-btn-reopen" style="border:none;background:none;color:var(--crimson);font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:0.25rem;padding:0;" ${state.questions.length === 0 ? 'disabled' : ''}>
                 ${ICONS.skip} <span>Re-open Round</span>
               </button>
@@ -636,6 +651,15 @@ function renderLiveTabHtml(state, currentQuestion) {
               </button>
               <button type="button" id="admin-btn-speed-bonus" style="border:1px solid ${speedBonusEnabled ? 'var(--success)' : 'var(--border)'};background:${speedBonusEnabled ? 'var(--success-bg)' : '#ffffff'};color:${speedBonusEnabled ? 'var(--success)' : 'var(--ink-muted)'};font-weight:700;cursor:pointer;border-radius:0.25rem;padding:0.2rem 0.5rem;">
                 Speed Bonus: ${speedBonusEnabled ? 'ON' : 'OFF'}
+              </button>
+              <button type="button" id="admin-btn-room-lock" style="border:1px solid ${roomLocked ? 'var(--crimson)' : 'var(--border)'};background:${roomLocked ? 'var(--crimson-tint)' : '#ffffff'};color:${roomLocked ? 'var(--crimson)' : 'var(--ink-muted)'};font-weight:700;cursor:pointer;border-radius:0.25rem;padding:0.2rem 0.5rem;" title="Lock or open new student registrations">
+                ${roomLocked ? '🔒 Room: LOCKED' : '🔓 Room: OPEN'}
+              </button>
+              <button type="button" id="admin-btn-shuffle-options" style="border:1px solid ${shuffleOptions ? 'var(--success)' : 'var(--border)'};background:${shuffleOptions ? 'var(--success-bg)' : '#ffffff'};color:${shuffleOptions ? 'var(--success)' : 'var(--ink-muted)'};font-weight:700;cursor:pointer;border-radius:0.25rem;padding:0.2rem 0.5rem;" title="Randomize A/B/C/D option order uniquely on each student phone">
+                🔀 Shuffle Options: ${shuffleOptions ? 'ON' : 'OFF'}
+              </button>
+              <button type="button" id="admin-btn-focus-shield" style="border:1px solid ${focusShieldEnabled ? 'var(--success)' : 'var(--border)'};background:${focusShieldEnabled ? 'var(--success-bg)' : '#ffffff'};color:${focusShieldEnabled ? 'var(--success)' : 'var(--ink-muted)'};font-weight:700;cursor:pointer;border-radius:0.25rem;padding:0.2rem 0.5rem;" title="Alert moderator if a contestant leaves the quiz tab while live">
+                🛡 Focus Shield: ${focusShieldEnabled ? 'ON' : 'OFF'}
               </button>
               ${
                 state.questions.length > 0 && !finalePublished
@@ -686,7 +710,12 @@ function renderLiveTabHtml(state, currentQuestion) {
               <span style="color:var(--crimson);display:flex;">${ICONS.users}</span>
               Players Leaderboard (${sortedParticipants.length})
             </span>
-            <div style="display:flex;align-items:center;gap:0.6rem;">
+            <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
+              ${
+                flaggedCount > 0
+                  ? `<span style="font-size:10px;font-weight:800;padding:0.15rem 0.5rem;border-radius:9999px;background:#fef2f2;border:1px solid #f87171;color:#b91c1c;">🛡 ${flaggedCount} Alert${flaggedCount === 1 ? '' : 's'}</span>`
+                  : ''
+              }
               ${
                 sortedParticipants.length > 0
                   ? `<button type="button" id="admin-btn-clear-players-top" class="btn-soft" style="padding:0.2rem 0.55rem;font-size:10px;font-weight:700;color:var(--crimson);display:inline-flex;align-items:center;gap:0.25rem;" title="Remove all students">${ICONS.trash} <span>Clear All</span></button>`
@@ -886,6 +915,9 @@ function render(state, currentQuestion) {
     ip: customIp,
     sound: state.soundEnabled,
     speedBonus: state.speedBonusEnabled !== false,
+    roomLocked: Boolean(state.roomLocked),
+    shuffleOptions: Boolean(state.shuffleOptions),
+    focusShield: state.focusShieldEnabled !== false,
     finalePub: Boolean(state.finale?.isPublished),
     finaleRev: finaleView?.revealedCount || 0,
     finaleDone: Boolean(finaleView?.isComplete),
@@ -1008,6 +1040,30 @@ function render(state, currentQuestion) {
   document.getElementById('admin-btn-reopen')?.addEventListener('click', () => store.passAndReopenRound());
   document.getElementById('admin-btn-reset-q')?.addEventListener('click', () => store.resetRound());
   document.getElementById('admin-btn-speed-bonus')?.addEventListener('click', () => store.toggleSpeedBonus());
+  document.getElementById('admin-btn-room-lock')?.addEventListener('click', () => {
+    store.toggleRoomLock();
+    showToast(
+      store.getState().roomLocked
+        ? 'Room Locked: New student sign-ups are paused!'
+        : 'Room Open: New participants can register.'
+    );
+  });
+  document.getElementById('admin-btn-shuffle-options')?.addEventListener('click', () => {
+    store.toggleShuffleOptions();
+    showToast(
+      store.getState().shuffleOptions
+        ? 'Per-student option shuffling enabled!'
+        : 'Option shuffling disabled (canonical A/B/C/D order).'
+    );
+  });
+  document.getElementById('admin-btn-focus-shield')?.addEventListener('click', () => {
+    store.toggleFocusShield();
+    showToast(
+      store.getState().focusShieldEnabled !== false
+        ? 'Focus Shield active: Tab switches while live are monitored.'
+        : 'Focus Shield paused.'
+    );
+  });
   document.getElementById('admin-btn-show-finale')?.addEventListener('click', () => {
     store.showFinaleToPublic();
     showToast('Final results published to Public Scoreboard & Players!');
@@ -1041,6 +1097,15 @@ function render(state, currentQuestion) {
         store.removeParticipant(pid);
         showToast(`Removed ${pname}`);
       }
+    });
+  });
+
+  document.querySelectorAll('[data-clear-flag]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pid = btn.getAttribute('data-clear-flag');
+      const pname = btn.getAttribute('data-participant-name') || 'contestant';
+      store.clearTabSwitchFlag(pid);
+      showToast(`Cleared tab-switch alert for ${pname}`);
     });
   });
 

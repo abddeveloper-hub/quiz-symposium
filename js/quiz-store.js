@@ -1,5 +1,5 @@
 // Shared client-side quiz state manager for AL MURAFAQA live quiz (Vanilla JS)
-import { sounds } from './sound.js?v=9';
+import { sounds } from './sound.js?v=10';
 import {
   pushQuizStateToFirebase,
   subscribeToFirebaseQuizState,
@@ -7,8 +7,14 @@ import {
   registerParticipantInFirebase,
   clearAllParticipantsInFirebase,
   removeParticipantInFirebase,
+  reportTabSwitchInFirebase,
+  clearTabSwitchFlagInFirebase,
+  getServerNow,
+  getServerTimeOffsetMs,
   sortResponses,
-} from './firebase-sync.js?v=9';
+} from './firebase-sync.js?v=10';
+
+export { getServerNow, getServerTimeOffsetMs };
 
 const STORAGE_KEY = 'symposium_quiz_state_v3';
 const BROADCAST_CHANNEL = 'symposium_quiz_channel_v3';
@@ -85,6 +91,36 @@ export function computeOptionBreakdown(question, responses) {
   });
 }
 
+function hashStringSeed(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Deterministically shuffles options for a given participant & question when option shuffling is enabled.
+ */
+export function getShuffledOptionsForParticipant(question, participantId, shuffleEnabled) {
+  const opts = Array.isArray(question?.options) ? question.options : [];
+  if (!shuffleEnabled || opts.length < 2) return opts;
+  let seed = hashStringSeed(`${participantId || 'anon'}::${question?.id || 'q'}`);
+  if (seed === 0) seed = 1;
+  const copy = [...opts];
+  for (let i = copy.length - 1; i > 0; i--) {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    const j = (seed >>> 0) % (i + 1);
+    const tmp = copy[i];
+    copy[i] = copy[j];
+    copy[j] = tmp;
+  }
+  return copy;
+}
+
 const defaultState = {
   questions: [],
   currentQuestionIndex: 0,
@@ -95,6 +131,9 @@ const defaultState = {
   participants: [],
   soundEnabled: true,
   speedBonusEnabled: true,
+  roomLocked: false,
+  shuffleOptions: false,
+  focusShieldEnabled: true,
   finale: null,
   clearedAt: null,
   kickedPlayers: {},
@@ -113,6 +152,9 @@ const ADMIN_ACTIONS = new Set([
   'UPDATE_QUESTION',
   'DELETE_QUESTION',
   'TOGGLE_SPEED_BONUS',
+  'TOGGLE_ROOM_LOCK',
+  'TOGGLE_SHUFFLE_OPTIONS',
+  'TOGGLE_FOCUS_SHIELD',
   'SHOW_FINALE',
   'REVEAL_ALL_FINALE',
   'HIDE_FINALE',
@@ -731,7 +773,7 @@ function reduceQuizAction(prev, action) {
       return {
         ...prev,
         status: 'LIVE',
-        questionLaunchedAt: Date.now(),
+        questionLaunchedAt: action.payload?.timestamp || getServerNow(),
         remainingSeconds: prev.remainingSeconds > 0 ? prev.remainingSeconds : 15,
       };
 
@@ -806,6 +848,15 @@ function reduceQuizAction(prev, action) {
     case 'TOGGLE_SPEED_BONUS':
       return { ...prev, speedBonusEnabled: !(prev.speedBonusEnabled ?? true) };
 
+    case 'TOGGLE_ROOM_LOCK':
+      return { ...prev, roomLocked: !prev.roomLocked };
+
+    case 'TOGGLE_SHUFFLE_OPTIONS':
+      return { ...prev, shuffleOptions: !prev.shuffleOptions };
+
+    case 'TOGGLE_FOCUS_SHIELD':
+      return { ...prev, focusShieldEnabled: !(prev.focusShieldEnabled ?? true) };
+
     case 'SHOW_FINALE':
       return {
         ...prev,
@@ -842,6 +893,9 @@ function reduceQuizAction(prev, action) {
         score: 0,
         correctCount: 0,
         correctQuestions: {},
+        tabSwitchCount: 0,
+        lastTabSwitchAt: null,
+        tabSwitchQ: null,
       }));
       return {
         ...prev,
@@ -849,6 +903,35 @@ function reduceQuizAction(prev, action) {
         responses: [],
         status: 'WAITING',
         finale: null,
+      };
+    }
+
+    case 'REPORT_TAB_SWITCH': {
+      const { participantId, tabSwitchCount, lastTabSwitchAt, tabSwitchQ } = action.payload || {};
+      if (!participantId) return prev;
+      return {
+        ...prev,
+        participants: prev.participants.map((p) =>
+          p.id === participantId
+            ? {
+                ...p,
+                tabSwitchCount: Math.max(p.tabSwitchCount || 0, Number(tabSwitchCount) || 0),
+                lastTabSwitchAt: lastTabSwitchAt || p.lastTabSwitchAt || null,
+                tabSwitchQ: tabSwitchQ || p.tabSwitchQ || null,
+              }
+            : p
+        ),
+      };
+    }
+
+    case 'CLEAR_TAB_FLAG': {
+      const pid = action.payload?.id;
+      if (!pid) return prev;
+      return {
+        ...prev,
+        participants: prev.participants.map((p) =>
+          p.id === pid ? { ...p, tabSwitchCount: 0, lastTabSwitchAt: null, tabSwitchQ: null } : p
+        ),
       };
     }
 
@@ -860,7 +943,7 @@ function reduceQuizAction(prev, action) {
         status: 'WAITING',
         questionLaunchedAt: null,
         finale: null,
-        clearedAt: action.payload?.clearedAt || Date.now(),
+        clearedAt: action.payload?.clearedAt || getServerNow(),
         kickedPlayers: {},
       };
 
@@ -871,12 +954,15 @@ function reduceQuizAction(prev, action) {
         responses: prev.responses.filter((r) => r.participantId !== action.payload.id),
         kickedPlayers: {
           ...(prev.kickedPlayers || {}),
-          [action.payload.id]: action.payload?.kickedAt || Date.now(),
+          [action.payload.id]: action.payload?.kickedAt || getServerNow(),
         },
       };
 
     case 'REGISTER_PARTICIPANT': {
       const exists = prev.participants.some((p) => p.id === action.payload.id);
+      if (!exists && prev.roomLocked) {
+        return prev;
+      }
       if (exists) {
         return {
           ...prev,
@@ -1011,6 +1097,7 @@ export function createQuizStore({ isAdmin = false } = {}) {
     ) {
       pushQuizStateToFirebase(state, {
         syncScores: action.type === 'REVEAL_ANSWER' || action.type === 'RESET_ALL_SCORES',
+        resetFlags: action.type === 'RESET_ALL_SCORES',
         resetRound:
           action.type === 'BROADCAST_QUESTION' ||
           action.type === 'LAUNCH_QUESTION' ||
@@ -1071,6 +1158,12 @@ export function createQuizStore({ isAdmin = false } = {}) {
         finale: cloudState.finale !== undefined ? cloudState.finale : state.finale,
         speedBonusEnabled:
           cloudState.speedBonusEnabled !== undefined ? cloudState.speedBonusEnabled : state.speedBonusEnabled,
+        roomLocked:
+          cloudState.roomLocked !== undefined ? Boolean(cloudState.roomLocked) : state.roomLocked,
+        shuffleOptions:
+          cloudState.shuffleOptions !== undefined ? Boolean(cloudState.shuffleOptions) : state.shuffleOptions,
+        focusShieldEnabled:
+          cloudState.focusShieldEnabled !== undefined ? Boolean(cloudState.focusShieldEnabled) : state.focusShieldEnabled,
         kickedPlayers: cloudState.kickedPlayers !== undefined ? cloudState.kickedPlayers : state.kickedPlayers,
       };
 
@@ -1101,14 +1194,14 @@ export function createQuizStore({ isAdmin = false } = {}) {
     launchQuestion(questionIndex) {
       dispatch({
         type: 'LAUNCH_QUESTION',
-        payload: { questionIndex, timestamp: Date.now() },
+        payload: { questionIndex, timestamp: getServerNow() },
       });
     },
     launchNextQuestion() {
       const nextIdx = Math.max(0, Math.min(state.currentQuestionIndex + 1, state.questions.length - 1));
       dispatch({
         type: 'LAUNCH_QUESTION',
-        payload: { questionIndex: nextIdx, timestamp: Date.now() },
+        payload: { questionIndex: nextIdx, timestamp: getServerNow() },
       });
     },
     unlockRound() {
@@ -1116,7 +1209,7 @@ export function createQuizStore({ isAdmin = false } = {}) {
       const duration = q?.timerSeconds || 30;
       dispatch({
         type: 'UNLOCK_ROUND',
-        payload: { timestamp: Date.now(), duration },
+        payload: { timestamp: getServerNow(), duration },
       });
     },
     lockRound() {
@@ -1126,7 +1219,7 @@ export function createQuizStore({ isAdmin = false } = {}) {
       dispatch({ type: 'REVEAL_ANSWER' });
     },
     passAndReopenRound() {
-      dispatch({ type: 'PASS_REOPEN_ROUND' });
+      dispatch({ type: 'PASS_REOPEN_ROUND', payload: { timestamp: getServerNow() } });
     },
     nextQuestion() {
       dispatch({ type: 'NEXT_QUESTION' });
@@ -1146,7 +1239,7 @@ export function createQuizStore({ isAdmin = false } = {}) {
         sounds.playPenalty();
       }
 
-      const submittedAt = Date.now();
+      const submittedAt = getServerNow();
       const launched = state.questionLaunchedAt || submittedAt;
       const deltaMs = Math.max(0, submittedAt - launched);
       const responsePayload = {
@@ -1178,6 +1271,40 @@ export function createQuizStore({ isAdmin = false } = {}) {
     toggleSpeedBonus() {
       dispatch({ type: 'TOGGLE_SPEED_BONUS' });
     },
+    toggleRoomLock() {
+      dispatch({ type: 'TOGGLE_ROOM_LOCK' });
+    },
+    toggleShuffleOptions() {
+      dispatch({ type: 'TOGGLE_SHUFFLE_OPTIONS' });
+    },
+    toggleFocusShield() {
+      dispatch({ type: 'TOGGLE_FOCUS_SHIELD' });
+    },
+    reportTabSwitch(participantId, questionId) {
+      if (state.focusShieldEnabled === false || state.status !== 'LIVE' || !participantId) return;
+      const existing = state.participants.find((p) => p.id === participantId);
+      const nextCount = (existing?.tabSwitchCount || 0) + 1;
+      const now = getServerNow();
+      dispatch({
+        type: 'REPORT_TAB_SWITCH',
+        payload: {
+          participantId,
+          tabSwitchCount: nextCount,
+          lastTabSwitchAt: now,
+          tabSwitchQ: questionId || null,
+        },
+      });
+      reportTabSwitchInFirebase(participantId, {
+        tabSwitchCount: nextCount,
+        lastTabSwitchAt: now,
+        tabSwitchQ: questionId || null,
+      });
+    },
+    clearTabSwitchFlag(participantId) {
+      if (!participantId) return;
+      dispatch({ type: 'CLEAR_TAB_FLAG', payload: { id: participantId } });
+      clearTabSwitchFlagInFirebase(participantId);
+    },
     showFinaleToPublic() {
       dispatch({
         type: 'SHOW_FINALE',
@@ -1198,14 +1325,14 @@ export function createQuizStore({ isAdmin = false } = {}) {
     },
     clearAllParticipants() {
       const maxJoinedAt = state.participants.reduce((max, p) => Math.max(max, p?.joinedAt || 0), 0);
-      const clearedAt = Math.max(Date.now(), (state.clearedAt || 0) + 1, maxJoinedAt + 1);
+      const clearedAt = Math.max(getServerNow(), (state.clearedAt || 0) + 1, maxJoinedAt + 1);
       dispatch({ type: 'CLEAR_ALL_PARTICIPANTS', payload: { clearedAt } });
       clearAllParticipantsInFirebase(clearedAt);
     },
     removeParticipant(participantId) {
       const target = state.participants.find((p) => p.id === participantId);
       const kickedAt = Math.max(
-        Date.now(),
+        getServerNow(),
         (state.kickedPlayers?.[participantId] || 0) + 1,
         (target?.joinedAt || 0) + 1
       );
@@ -1213,8 +1340,13 @@ export function createQuizStore({ isAdmin = false } = {}) {
       removeParticipantInFirebase(participantId, kickedAt);
     },
     registerParticipant(participant) {
+      const alreadyExists = state.participants.some((p) => p.id === participant.id);
+      if (state.roomLocked && !alreadyExists) {
+        return { ok: false, reason: 'room_locked' };
+      }
       dispatch({ type: 'REGISTER_PARTICIPANT', payload: participant });
       registerParticipantInFirebase(participant);
+      return { ok: true };
     },
   };
 }

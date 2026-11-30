@@ -8,9 +8,9 @@ import {
   renderFinaleResultsListHtml,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=9';
-import { sortResponses } from './firebase-sync.js?v=9';
-import { sounds } from './sound.js?v=9';
+} from './quiz-store.js?v=10';
+import { sortResponses } from './firebase-sync.js?v=10';
+import { sounds } from './sound.js?v=10';
 
 const store = createQuizStore({ isAdmin: false });
 

@@ -29,6 +29,42 @@ export const firebaseConfig = {
 const RTDB_ROOT = 'symposium_quiz/live_session';
 const FIRESTORE_PATH = ['symposium_quiz', 'live_session'];
 
+let serverTimeOffsetMs = 0;
+
+export function getServerTimeOffsetMs() {
+  return serverTimeOffsetMs;
+}
+
+export function getServerNow() {
+  return Date.now() + serverTimeOffsetMs;
+}
+
+function subscribeToServerTimeOffset(rtdb) {
+  if (!rtdb) return () => {};
+  try {
+    const offsetRef = ref(rtdb, '.info/serverTimeOffset');
+    const unsub = onValue(
+      offsetRef,
+      (snapshot) => {
+        if (snapshot.exists()) {
+          const offset = snapshot.val();
+          if (typeof offset === 'number' && !Number.isNaN(offset)) {
+            serverTimeOffsetMs = offset;
+          }
+        }
+      },
+      () => {}
+    );
+    return () => {
+      try {
+        unsub();
+      } catch {}
+    };
+  } catch {
+    return () => {};
+  }
+}
+
 function getFirebaseApp() {
   try {
     return getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
@@ -104,7 +140,7 @@ function normalizeResponses(raw) {
 export async function pushQuizStateToFirebase(state, options = {}) {
   const cleanState = sanitizePayload({
     ...state,
-    lastUpdated: Date.now(),
+    lastUpdated: getServerNow(),
   });
 
   const rtdb = getRtdb();
@@ -119,10 +155,13 @@ export async function pushQuizStateToFirebase(state, options = {}) {
         questions: cleanState.questions,
         soundEnabled: cleanState.soundEnabled,
         speedBonusEnabled: cleanState.speedBonusEnabled !== false,
+        roomLocked: Boolean(cleanState.roomLocked),
+        shuffleOptions: Boolean(cleanState.shuffleOptions),
+        focusShieldEnabled: cleanState.focusShieldEnabled !== false,
         finale: cleanState.finale || null,
         clearedAt: cleanState.clearedAt || null,
         kickedPlayers: cleanState.kickedPlayers || null,
-        lastUpdated: Date.now(),
+        lastUpdated: getServerNow(),
       };
 
       if (options.resetRound) {
@@ -141,6 +180,11 @@ export async function pushQuizStateToFirebase(state, options = {}) {
             updates[`participants/${p.id}/correctCount`] = p.correctCount || 0;
             updates[`participants/${p.id}/correctQuestions`] =
               p.correctQuestions && Object.keys(p.correctQuestions).length > 0 ? p.correctQuestions : null;
+            if (options.resetFlags) {
+              updates[`participants/${p.id}/tabSwitchCount`] = 0;
+              updates[`participants/${p.id}/lastTabSwitchAt`] = null;
+              updates[`participants/${p.id}/tabSwitchQ`] = null;
+            }
           }
         });
       }
@@ -255,6 +299,9 @@ function normalizeCloudSnapshot(data) {
     clearedAt: data.clearedAt ?? null,
     finale: data.finale ?? null,
     speedBonusEnabled: data.speedBonusEnabled !== undefined ? data.speedBonusEnabled : true,
+    roomLocked: Boolean(data.roomLocked),
+    shuffleOptions: Boolean(data.shuffleOptions),
+    focusShieldEnabled: data.focusShieldEnabled !== undefined ? Boolean(data.focusShieldEnabled) : true,
     kickedPlayers:
       data.kickedPlayers && typeof data.kickedPlayers === 'object' ? data.kickedPlayers : {},
   };
@@ -263,6 +310,7 @@ function normalizeCloudSnapshot(data) {
 export function subscribeToFirebaseQuizState(onUpdate) {
   const rtdb = getRtdb();
   if (rtdb) {
+    const unsubscribeOffset = subscribeToServerTimeOffset(rtdb);
     try {
       const liveRef = ref(rtdb, RTDB_ROOT);
       const unsubscribeRtdb = onValue(
@@ -286,6 +334,7 @@ export function subscribeToFirebaseQuizState(onUpdate) {
         try {
           unsubscribeRtdb();
         } catch {}
+        unsubscribeOffset();
         off(liveRef);
       };
     } catch (err) {
@@ -344,6 +393,40 @@ export async function registerParticipantInFirebase(participant) {
       await set(pRef, cleanParticipant);
     } catch (err) {
       console.warn('RTDB participant registration notice:', err);
+    }
+  }
+}
+
+export async function reportTabSwitchInFirebase(participantId, { tabSwitchCount, lastTabSwitchAt, tabSwitchQ }) {
+  if (!participantId) return;
+  const rtdb = getRtdb();
+  if (rtdb) {
+    try {
+      const pRef = ref(rtdb, `${RTDB_ROOT}/participants/${participantId}`);
+      await update(pRef, {
+        tabSwitchCount: Number(tabSwitchCount) || 0,
+        lastTabSwitchAt: lastTabSwitchAt || getServerNow(),
+        tabSwitchQ: tabSwitchQ || null,
+      });
+    } catch (err) {
+      console.warn('RTDB focus alert notice:', err);
+    }
+  }
+}
+
+export async function clearTabSwitchFlagInFirebase(participantId) {
+  if (!participantId) return;
+  const rtdb = getRtdb();
+  if (rtdb) {
+    try {
+      const pRef = ref(rtdb, `${RTDB_ROOT}/participants/${participantId}`);
+      await update(pRef, {
+        tabSwitchCount: 0,
+        lastTabSwitchAt: null,
+        tabSwitchQ: null,
+      });
+    } catch (err) {
+      console.warn('RTDB clear flag notice:', err);
     }
   }
 }

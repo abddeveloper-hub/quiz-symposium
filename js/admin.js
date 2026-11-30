@@ -5,8 +5,8 @@ import {
   computeFinaleRevealState,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=7';
-import { sortResponses } from './firebase-sync.js?v=7';
+} from './quiz-store.js?v=8';
+import { sortResponses } from './firebase-sync.js?v=8';
 
 const store = createQuizStore({ isAdmin: true });
 const PUBLIC_GITHUB_URL = 'https://abddeveloper-hub.github.io/quiz-symposium/';

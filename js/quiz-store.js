@@ -1,5 +1,5 @@
 // Shared client-side quiz state manager for AL MURAFAQA live quiz (Vanilla JS)
-import { sounds } from './sound.js?v=7';
+import { sounds } from './sound.js?v=8';
 import {
   pushQuizStateToFirebase,
   subscribeToFirebaseQuizState,
@@ -8,7 +8,7 @@ import {
   clearAllParticipantsInFirebase,
   removeParticipantInFirebase,
   sortResponses,
-} from './firebase-sync.js?v=7';
+} from './firebase-sync.js?v=8';
 
 const STORAGE_KEY = 'symposium_quiz_state_v3';
 const BROADCAST_CHANNEL = 'symposium_quiz_channel_v3';
@@ -51,6 +51,36 @@ export function computeRoundAwards(question, responses, speedBonusEnabled = true
       basePoints,
       bonusPoints,
       pointsAwarded: basePoints + bonusPoints,
+    };
+  });
+}
+
+/**
+ * Counts how many participants chose each option for a question (for post-reveal stage breakdown).
+ */
+export function computeOptionBreakdown(question, responses) {
+  const opts = Array.isArray(question?.options) ? question.options : [];
+  const respList = Array.isArray(responses) ? responses.filter(Boolean) : [];
+  const totalResponses = respList.length;
+  const counts = new Map();
+  for (const opt of opts) {
+    counts.set(opt.id, 0);
+  }
+  for (const r of respList) {
+    if (r.selectedOptionId && counts.has(r.selectedOptionId)) {
+      counts.set(r.selectedOptionId, counts.get(r.selectedOptionId) + 1);
+    }
+  }
+
+  return opts.map((opt) => {
+    const count = counts.get(opt.id) || 0;
+    const pct = totalResponses > 0 ? Math.round((count / totalResponses) * 100) : 0;
+    return {
+      id: opt.id,
+      text: opt.text,
+      count,
+      pct,
+      isCorrect: Boolean(question?.correctOptionId && opt.id === question.correctOptionId),
     };
   });
 }

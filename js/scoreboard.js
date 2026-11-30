@@ -3,13 +3,14 @@ import confetti from 'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/+esm';
 import {
   createQuizStore,
   computeRoundAwards,
+  computeOptionBreakdown,
   computeFinaleRevealState,
   renderFinaleResultsListHtml,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=7';
-import { sortResponses } from './firebase-sync.js?v=7';
-import { sounds } from './sound.js?v=7';
+} from './quiz-store.js?v=8';
+import { sortResponses } from './firebase-sync.js?v=8';
+import { sounds } from './sound.js?v=8';
 
 const store = createQuizStore({ isAdmin: false });
 
@@ -175,6 +176,11 @@ function render(state, currentQuestion) {
     launchedAt: state.questionLaunchedAt,
     qIdx: state.currentQuestionIndex,
     qLen: state.questions.length,
+    qId: currentQuestion?.id,
+    qText: currentQuestion?.text,
+    qOpts: currentQuestion?.options,
+    qPoints: currentQuestion?.points,
+    qCat: currentQuestion?.category,
     qCorrect: state.status === 'REVEALED' ? currentQuestion?.correctOptionId : null,
     participants: state.participants,
     responses: state.responses,
@@ -340,6 +346,103 @@ function render(state, currentQuestion) {
     ? computeRoundAwards(currentQuestion, state.responses, state.speedBonusEnabled !== false)
     : [];
   const awardMap = new Map(roundAwards.map((r) => [r.participantId, r]));
+
+  const isStageQuestionVisible =
+    Boolean(currentQuestion) &&
+    state.questions.length > 0 &&
+    (state.status === 'LIVE' ||
+      state.status === 'REVEALED' ||
+      (state.status === 'LOCKED' && state.questionLaunchedAt !== null));
+
+  let liveQuestionStageHtml = '';
+  if (isStageQuestionVisible) {
+    const isRevealed = state.status === 'REVEALED';
+    const breakdown = computeOptionBreakdown(currentQuestion, state.responses);
+    const gridClass =
+      breakdown.length === 1
+        ? 'cols-1'
+        : breakdown.length === 3
+        ? 'cols-3'
+        : breakdown.length >= 5
+        ? 'cols-many'
+        : 'cols-2';
+
+    const stageOptionsHtml = breakdown
+      .map((item) => {
+        const cardBg =
+          isRevealed && item.isCorrect
+            ? 'var(--success-bg)'
+            : isRevealed
+            ? '#fffaf0'
+            : '#ffffff';
+        const cardBorder =
+          isRevealed && item.isCorrect ? '2px solid var(--success)' : '1.5px solid var(--border)';
+        const badgeBg =
+          isRevealed && item.isCorrect ? 'var(--success)' : 'var(--cream)';
+        const badgeColor =
+          isRevealed && item.isCorrect ? '#ffffff' : 'var(--crimson)';
+        const fillBarColor = item.isCorrect ? 'var(--success)' : 'var(--crimson)';
+
+        const voteRowHtml = isRevealed
+          ? `
+            <div style="margin-top:0.55rem;padding-top:0.5rem;border-top:1px solid rgba(0,0,0,0.08);display:flex;flex-direction:column;gap:0.35rem;width:100%;">
+              <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700;color:${item.isCorrect ? '#14532d' : 'var(--ink-muted)'};">
+                <span>${item.count} ${item.count === 1 ? 'player' : 'players'} chose</span>
+                <span>${item.pct}%</span>
+              </div>
+              <div class="score-bar-track" style="height:6px;">
+                <div style="height:100%;border-radius:9999px;background:${fillBarColor};width:${item.pct}%;transition:width 0.4s ease;"></div>
+              </div>
+            </div>
+          `
+          : '';
+
+        return `
+          <div style="padding:1rem 1.15rem;border-radius:0.65rem;border:${cardBorder};background:${cardBg};display:flex;flex-direction:column;gap:0.35rem;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;">
+              <div style="display:flex;align-items:center;gap:0.75rem;min-width:0;">
+                <span class="font-serif" style="width:2.2rem;height:2.2rem;border-radius:0.4rem;background:${badgeBg};color:${badgeColor};border:1px solid ${isRevealed && item.isCorrect ? 'var(--success)' : 'var(--border)'};display:flex;align-items:center;justify-content:center;font-weight:800;font-size:0.95rem;flex-shrink:0;">
+                  ${escapeHtml(item.id)}
+                </span>
+                <span dir="auto" style="font-size:1.05rem;font-weight:700;color:${isRevealed && item.isCorrect ? '#14532d' : 'var(--ink)'};line-height:1.35;word-break:break-word;">
+                  ${escapeHtml(item.text)}
+                </span>
+              </div>
+              ${
+                isRevealed && item.isCorrect
+                  ? `<span style="font-size:10px;font-weight:800;padding:0.2rem 0.55rem;border-radius:9999px;background:var(--success);color:#ffffff;flex-shrink:0;">✓ CORRECT</span>`
+                  : ''
+              }
+            </div>
+            ${voteRowHtml}
+          </div>
+        `;
+      })
+      .join('');
+
+    liveQuestionStageHtml = `
+      <section id="scoreboard-live-question" class="card fade-in-slide" style="padding:1.35rem 1.5rem;display:flex;flex-direction:column;gap:1rem;border:1.5px solid var(--crimson);">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.6rem;border-bottom:1px solid var(--border);padding-bottom:0.75rem;">
+          <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap;">
+            <span class="academic-chip">Question #${state.currentQuestionIndex + 1} of ${state.questions.length}</span>
+            <span class="font-label-sm" style="color:var(--ink-muted);">${escapeHtml(currentQuestion.category || 'General')}</span>
+            <span class="font-serif" style="color:var(--crimson);font-weight:700;font-size:12px;">+${currentQuestion.points ?? 10} PTS</span>
+          </div>
+          <span class="font-label-sm" style="color:${isRevealed ? 'var(--success)' : 'var(--crimson)'};font-weight:800;">
+            ${isRevealed ? `TOTAL RESPONSES: ${state.responses.length}` : `ANSWERED: ${state.responses.length} / ${state.participants.length}`}
+          </span>
+        </div>
+
+        <h2 dir="auto" class="font-headline-lg" style="color:var(--ink);margin:0;">
+          ${escapeHtml(currentQuestion.text)}
+        </h2>
+
+        <div class="options-grid ${gridClass}">
+          ${stageOptionsHtml}
+        </div>
+      </section>
+    `;
+  }
 
   let winnerSpotlightHtml = '';
   if (state.status === 'REVEALED' && currentQuestion) {
@@ -552,6 +655,8 @@ function render(state, currentQuestion) {
         </div>
 
         ${winnerSpotlightHtml}
+
+        ${liveQuestionStageHtml}
 
         ${boardContentHtml}
       </main>

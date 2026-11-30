@@ -8,9 +8,9 @@ import {
   renderFinaleResultsListHtml,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=8';
-import { sortResponses } from './firebase-sync.js?v=8';
-import { sounds } from './sound.js?v=8';
+} from './quiz-store.js?v=9';
+import { sortResponses } from './firebase-sync.js?v=9';
+import { sounds } from './sound.js?v=9';
 
 const store = createQuizStore({ isAdmin: false });
 
@@ -283,18 +283,24 @@ function render(state, currentQuestion) {
               <div class="font-serif" style="font-size:1.65rem;font-weight:800;color:var(--ink);">${finaleView.revealedCount} / ${finaleView.total}</div>
             </div>
             <div class="stat-tile">
-              <span class="font-label-sm" style="color:var(--ink-muted);">Best Score / Correct</span>
+              <span class="font-label-sm" style="color:var(--ink-muted);">${topCorrect === 0 && topFinalScore > 0 ? 'Highest Score' : 'Best Score / Correct'}</span>
               <div class="font-serif" style="font-size:1.45rem;font-weight:800;color:var(--crimson);">
-                ${finaleView.isComplete ? `${topFinalScore} PTS (${topCorrect}/${state.questions.length} ✓)` : 'Revealing...'}
+                ${
+                  !finaleView.isComplete
+                    ? 'Revealing...'
+                    : topCorrect === 0 && topFinalScore > 0
+                    ? `${topFinalScore} PTS`
+                    : `${topFinalScore} PTS (${topCorrect}/${state.questions.length} ✓)`
+                }
               </div>
             </div>
           </div>
 
           <section aria-label="Final Standings Reverse Reveal">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.85rem;flex-wrap:wrap;gap:0.5rem;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.95rem;flex-wrap:wrap;gap:0.5rem;">
               <h2 class="font-serif" style="margin:0;font-size:1.35rem;font-weight:800;color:var(--ink);display:flex;align-items:center;gap:0.5rem;">
                 <span style="color:var(--crimson);display:flex;">${ICONS.trophy}</span>
-                <span>${finaleView.isComplete ? 'Official Final Standings & Correct Totals' : 'Announcing Results from Last Place to Champion...'}</span>
+                <span>${finaleView.isComplete ? 'Official Championship Stage' : 'Announcing Results from Last Place to Champion...'}</span>
               </h2>
               <span class="academic-chip">${finaleView.isComplete ? 'COMPLETE' : 'REVERSE REVEAL LIVE'}</span>
             </div>

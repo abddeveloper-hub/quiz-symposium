@@ -8,9 +8,9 @@ import {
   renderFinaleResultsListHtml,
   escapeHtml,
   renderTimerRingHtml,
-} from './quiz-store.js?v=8';
-import { sortResponses } from './firebase-sync.js?v=8';
-import { sounds } from './sound.js?v=8';
+} from './quiz-store.js?v=9';
+import { sortResponses } from './firebase-sync.js?v=9';
+import { sounds } from './sound.js?v=9';
 
 const USER_STORAGE_KEY = 'symposium_user_profile';
 const store = createQuizStore({ isAdmin: false });

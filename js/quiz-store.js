@@ -1,5 +1,5 @@
 // Shared client-side quiz state manager for AL MURAFAQA live quiz (Vanilla JS)
-import { sounds } from './sound.js?v=8';
+import { sounds } from './sound.js?v=9';
 import {
   pushQuizStateToFirebase,
   subscribeToFirebaseQuizState,
@@ -8,7 +8,7 @@ import {
   clearAllParticipantsInFirebase,
   removeParticipantInFirebase,
   sortResponses,
-} from './firebase-sync.js?v=8';
+} from './firebase-sync.js?v=9';
 
 const STORAGE_KEY = 'symposium_quiz_state_v3';
 const BROADCAST_CHANNEL = 'symposium_quiz_channel_v3';
@@ -304,6 +304,190 @@ export function computeFinaleRevealState(
   };
 }
 
+function buildFinaleCorrectBadgeHtml(entry, safeTotalQ) {
+  const isLegacyScoreOnly = entry.correctCount === 0 && entry.score > 0;
+  if (isLegacyScoreOnly) {
+    return `
+      <div class="finale-badge-pill finale-badge-verified">
+        <span>★ Score Verified</span>
+        <span style="opacity:0.78;font-weight:600;">&bull; Prior round points</span>
+      </div>
+    `;
+  }
+  const accuracyPct =
+    safeTotalQ > 0 ? Math.min(100, Math.round((entry.correctCount / safeTotalQ) * 100)) : 0;
+  return `
+    <div class="finale-badge-pill finale-badge-correct">
+      <span>✓ ${entry.correctCount}${safeTotalQ > 0 ? ` / ${safeTotalQ}` : ''} Correct</span>
+      ${
+        safeTotalQ > 0 && entry.correctCount > 0
+          ? `<span style="opacity:0.8;font-weight:600;">&bull; ${accuracyPct}%</span>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+function renderFinaleStepperHtml(finaleView, topHasPoints) {
+  if (finaleView.isComplete || finaleView.revealAll || finaleView.total <= 1) return '';
+  const reversedSteps = [...finaleView.sorted].reverse();
+  const revealedIds = new Set(finaleView.displayRows.map((d) => d.participant.id));
+  const currentId = finaleView.latestRevealedId;
+  const visibleSteps =
+    reversedSteps.length <= 12
+      ? reversedSteps
+      : reversedSteps.slice(Math.max(0, finaleView.revealedCount - 5), finaleView.revealedCount + 7);
+
+  return `
+    <div class="finale-stepper" aria-label="Reverse Reveal Countdown Progress">
+      <span class="font-label-sm" style="color:var(--crimson);margin-right:0.25rem;">COUNTDOWN</span>
+      ${visibleSteps
+        .map((step) => {
+          const isCurrent = step.participant.id === currentId;
+          const isDone = revealedIds.has(step.participant.id);
+          const stateClass = isCurrent ? 'is-current' : isDone ? 'is-done' : '';
+          const stepLabel = step.rank === 1 && topHasPoints ? '🏆 #1' : `#${step.rank}`;
+          return `<span class="finale-step-pill ${stateClass}">${stepLabel}</span>`;
+        })
+        .join('<span style="color:var(--ink-muted);opacity:0.45;font-size:11px;">→</span>')}
+    </div>
+  `;
+}
+
+function renderFinalePodiumCardHtml(entry, safeTotalQ, { isSelf, isNewlyRevealed }) {
+  const p = entry.participant;
+  const rank = Math.min(3, Math.max(1, entry.rank));
+  const isFirst = rank === 1;
+  const isSecond = rank === 2;
+  const medal = isFirst ? '🥇' : isSecond ? '🥈' : '🥉';
+
+  const barBg = isFirst
+    ? 'linear-gradient(135deg,#f59e0b 0%,#d97706 100%)'
+    : isSecond
+    ? '#334155'
+    : '#92400e';
+  const barColor = isFirst ? '#000000' : '#ffffff';
+  const sealBg = isFirst
+    ? 'linear-gradient(135deg,#f59e0b 0%,#b45309 100%)'
+    : isSecond
+    ? 'linear-gradient(135deg,#94a3b8 0%,#475569 100%)'
+    : 'linear-gradient(135deg,#f59e0b 0%,#92400e 100%)';
+
+  const titleLabel = isFirst ? '🏆 CHAMPION' : isSecond ? '🥈 2ND PLACE' : '🥉 3RD PLACE';
+  const fullBarLabel = entry.tiedCount > 1 ? `${titleLabel} • TIED #${entry.rank}` : titleLabel;
+  const animClass = isNewlyRevealed ? (isFirst ? 'finale-champion-enter' : 'finale-row-enter') : '';
+  const selfClass = isSelf ? 'finale-podium-self' : '';
+
+  return `
+    <div
+      class="podium-card rank-${rank} podium-rank-${rank} ${selfClass} ${animClass}"
+      data-finale-pid="${escapeHtml(p.id)}"
+    >
+      <div class="podium-bar ${isFirst ? 'podium-bar-shimmer' : ''}" style="background:${barBg};color:${barColor};">
+        ${fullBarLabel}
+      </div>
+
+      <div
+        class="font-serif"
+        style="width:${isFirst ? '3.9rem' : '3.15rem'};height:${isFirst ? '3.9rem' : '3.15rem'};border-radius:9999px;background:${sealBg};color:#ffffff;display:flex;align-items:center;justify-content:center;font-size:${isFirst ? '1.8rem' : '1.45rem'};font-weight:800;box-shadow:0 8px 20px -4px rgba(0,0,0,0.18);margin-top:0.2rem;"
+      >
+        ${medal}
+      </div>
+
+      <div style="width:100%;min-width:0;">
+        <div style="display:flex;align-items:center;justify-content:center;gap:0.4rem;flex-wrap:wrap;">
+          <h3
+            class="font-serif"
+            dir="auto"
+            style="margin:0;font-size:${isFirst ? '1.3rem' : '1.08rem'};font-weight:800;color:var(--ink);line-height:1.25;word-break:break-word;"
+          >
+            ${escapeHtml(p.name)}
+          </h3>
+          ${
+            isSelf
+              ? `<span style="font-size:10px;font-weight:800;padding:0.12rem 0.45rem;border-radius:9999px;background:var(--crimson);color:#ffffff;">YOU</span>`
+              : ''
+          }
+        </div>
+        <div
+          dir="auto"
+          style="font-size:12px;color:var(--ink-muted);margin-top:0.25rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
+        >
+          ${escapeHtml(p.teamName)}
+        </div>
+      </div>
+
+      <div style="padding:0.25rem 0;">
+        <div
+          class="font-serif"
+          style="font-size:${isFirst ? '2.45rem' : '1.9rem'};font-weight:800;color:var(--crimson);line-height:1;"
+        >
+          ${entry.score}
+        </div>
+        <div class="font-label-sm" style="color:var(--ink-muted);margin-top:0.25rem;">POINTS</div>
+      </div>
+
+      ${buildFinaleCorrectBadgeHtml(entry, safeTotalQ)}
+    </div>
+  `;
+}
+
+function renderFinaleTableRowHtml(entry, safeTotalQ, topScoreVal, { isSelf, isNewlyRevealed }) {
+  const p = entry.participant;
+  const animClass = isNewlyRevealed ? 'finale-row-enter' : '';
+  const selfClass = isSelf ? 'finale-is-self' : '';
+  const pct = topScoreVal > 0 ? Math.max(4, Math.round((entry.score / topScoreVal) * 100)) : 0;
+
+  return `
+    <div class="finale-table-row ${selfClass} ${animClass}" data-finale-pid="${escapeHtml(p.id)}">
+      <div
+        class="font-serif"
+        style="width:2.55rem;height:2.55rem;border-radius:0.5rem;background:var(--cream);color:var(--crimson);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:0.95rem;"
+      >
+        #${entry.rank}
+      </div>
+
+      <div style="min-width:0;">
+        <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+          <span class="font-serif" dir="auto" style="font-size:1.02rem;font-weight:800;color:var(--ink);">
+            ${escapeHtml(p.name)}
+          </span>
+          ${
+            entry.tiedCount > 1
+              ? `<span style="font-size:10px;font-weight:700;padding:0.12rem 0.45rem;border-radius:9999px;background:var(--cream-chip);color:var(--crimson);border:1px solid #ebd0a2;">TIED #${entry.rank}</span>`
+              : ''
+          }
+          ${
+            isSelf
+              ? `<span style="font-size:10px;font-weight:800;padding:0.12rem 0.45rem;border-radius:9999px;background:var(--crimson);color:#ffffff;">YOU</span>`
+              : ''
+          }
+        </div>
+        <div dir="auto" style="font-size:11px;color:var(--ink-muted);margin-top:2px;">
+          ${escapeHtml(p.teamName)}
+        </div>
+      </div>
+
+      <div class="finale-table-bar-cell">
+        <div class="score-bar-track">
+          <div class="score-bar-fill" style="width:${pct}%;"></div>
+        </div>
+      </div>
+
+      <div class="finale-table-badge-cell">
+        ${buildFinaleCorrectBadgeHtml(entry, safeTotalQ)}
+      </div>
+
+      <div style="text-align:right;white-space:nowrap;">
+        <div class="font-serif" style="font-size:1.35rem;font-weight:800;color:var(--crimson);line-height:1;">
+          ${entry.score}
+        </div>
+        <div class="font-label-sm" style="font-size:9px;color:var(--ink-muted);margin-top:2px;">POINTS</div>
+      </div>
+    </div>
+  `;
+}
+
 export function renderFinaleResultsListHtml(
   finaleView,
   totalQuestions,
@@ -319,12 +503,15 @@ export function renderFinaleResultsListHtml(
   }
 
   const safeTotalQ = Math.max(0, Number(totalQuestions) || 0);
+  const topScoreVal = finaleView.sorted[0]?.score || 0;
+  const topHasPoints = topScoreVal > 0;
   const spotlightEntry = finaleView.latestEntry;
-  const topHasPoints = (finaleView.sorted[0]?.score || 0) > 0;
+
+  // Show the live spotlight announcement card & countdown stepper ONLY while announcing countdown;
+  // once Champion (#1) is complete, let the Gold Podium #1 stand cleanly without duplication.
   let spotlightHtml = '';
-  if (spotlightEntry && !finaleView.revealAll) {
+  if (spotlightEntry && !finaleView.revealAll && !finaleView.isComplete) {
     const sp = spotlightEntry.participant;
-    const isChamp = spotlightEntry.rank === 1 && topHasPoints;
     const spAnim = latestAnimateId === sp.id ? 'finale-spotlight-animate' : '';
     const spCorrectHtml =
       spotlightEntry.correctCount === 0 && spotlightEntry.score > 0
@@ -333,17 +520,17 @@ export function renderFinaleResultsListHtml(
     spotlightHtml = `
       <div id="finale-spotlight-banner" class="finale-spotlight-card ${spAnim}" style="margin-bottom:0.85rem;">
         <div style="display:flex;align-items:center;gap:0.85rem;min-width:0;">
-          <div style="width:3rem;height:3rem;border-radius:0.6rem;background:rgba(251,191,36,0.22);border:1px solid #fbbf24;display:flex;align-items:center;justify-content:center;font-size:1.5rem;flex-shrink:0;">
-            ${isChamp ? '🏆' : '📣'}
+          <div style="width:3rem;height:3rem;border-radius:0.65rem;background:rgba(251,191,36,0.22);border:1px solid #fbbf24;display:flex;align-items:center;justify-content:center;font-size:1.5rem;flex-shrink:0;">
+            📣
           </div>
           <div style="min-width:0;">
             <span style="font-size:10px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#fde68a;display:block;">
-              ${isChamp ? 'CHAMPION CROWNED!' : `ANNOUNCING RANK #${spotlightEntry.rank} OF ${finaleView.total}`}
+              ANNOUNCING RANK #${spotlightEntry.rank} OF ${finaleView.total}
             </span>
-            <div class="font-serif" style="font-size:1.25rem;font-weight:800;color:#ffffff;line-height:1.25;">
+            <div class="font-serif" dir="auto" style="font-size:1.25rem;font-weight:800;color:#ffffff;line-height:1.25;">
               ${escapeHtml(sp.name)}
             </div>
-            <div style="font-size:11px;color:var(--cream);opacity:0.9;">
+            <div dir="auto" style="font-size:11px;color:var(--cream);opacity:0.9;">
               ${escapeHtml(sp.teamName)}
             </div>
           </div>
@@ -355,117 +542,84 @@ export function renderFinaleResultsListHtml(
     `;
   }
 
-  return `
-    ${spotlightHtml}
-    <div class="finale-stage-list">
-      ${finaleView.displayRows
-        .map((entry) => {
-          const p = entry.participant;
-          const isFirst = entry.rank === 1 && topHasPoints;
-          const isSecond = entry.rank === 2 && topHasPoints;
-          const isThird = entry.rank === 3 && topHasPoints;
-          const isSelf = highlightParticipantId && p.id === highlightParticipantId;
-          const isNewlyRevealed = latestAnimateId && p.id === latestAnimateId;
+  const stepperHtml = renderFinaleStepperHtml(finaleView, topHasPoints);
+  const podiumEntries = topHasPoints
+    ? finaleView.displayRows.filter((entry) => entry.rank >= 1 && entry.rank <= 3)
+    : [];
+  const tableEntries = topHasPoints
+    ? finaleView.displayRows.filter((entry) => entry.rank > 3)
+    : finaleView.displayRows;
 
-          const rankClass = isFirst
-            ? 'finale-rank-1'
-            : isSecond
-            ? 'finale-rank-2'
-            : isThird
-            ? 'finale-rank-3'
-            : '';
-          const selfClass = isSelf ? 'finale-is-self' : '';
-          const animClass = isNewlyRevealed
-            ? isFirst
-              ? 'finale-champion-enter'
-              : 'finale-row-enter'
-            : '';
+  const distinctPodiumRanks = new Set(podiumEntries.map((e) => e.rank));
+  const useStageColumns =
+    podiumEntries.length > 0 &&
+    podiumEntries.length <= 3 &&
+    distinctPodiumRanks.size === podiumEntries.length;
 
-          const medalLabel = isFirst
-            ? '🥇'
-            : isSecond
-            ? '🥈'
-            : isThird
-            ? '🥉'
-            : `#${entry.rank}`;
-          const badgeBg = isFirst
-            ? 'linear-gradient(135deg,#f59e0b,#d97706)'
-            : isSecond
-            ? '#334155'
-            : isThird
-            ? '#92400e'
-            : 'var(--cream)';
-          const badgeColor = isFirst ? '#000000' : isSecond || isThird ? '#ffffff' : 'var(--crimson)';
-          const accuracyPct =
-            safeTotalQ > 0 ? Math.min(100, Math.round((entry.correctCount / safeTotalQ) * 100)) : 0;
-          const isLegacyScoreOnly = entry.correctCount === 0 && entry.score > 0;
-          const correctBadgeHtml = isLegacyScoreOnly
-            ? `
-                <div style="padding:0.35rem 0.7rem;border-radius:0.45rem;background:var(--cream-soft);border:1px solid var(--border);color:var(--ink-muted);text-align:center;">
-                  <div style="font-size:11px;font-weight:700;">★ Score Verified</div>
-                  <div style="font-size:10px;opacity:0.85;">Prior round points</div>
+  const podiumHtml =
+    podiumEntries.length > 0
+      ? `
+        <div style="margin-bottom:${tableEntries.length > 0 ? '1.5rem' : '0'};">
+          <div class="finale-section-label">
+            <span class="font-label-sm" style="color:var(--crimson);font-weight:800;">
+              🏆 CHAMPIONS PODIUM
+            </span>
+            <span class="font-label-sm" style="color:var(--ink-muted);">
+              TOP ${podiumEntries.length} ${finaleView.isComplete ? 'FINALISTS' : 'REVEALED'}
+            </span>
+          </div>
+          <div class="podium-grid ${useStageColumns ? 'podium-placed' : ''}">
+            ${podiumEntries
+              .map((entry) =>
+                renderFinalePodiumCardHtml(entry, safeTotalQ, {
+                  isSelf: Boolean(highlightParticipantId && entry.participant.id === highlightParticipantId),
+                  isNewlyRevealed: Boolean(latestAnimateId && entry.participant.id === latestAnimateId),
+                })
+              )
+              .join('')}
+          </div>
+        </div>
+      `
+      : '';
+
+  const tableHtml =
+    tableEntries.length > 0
+      ? `
+        <div>
+          ${
+            podiumEntries.length > 0
+              ? `
+                <div class="finale-section-label">
+                  <span class="font-label-sm" style="color:var(--ink);font-weight:800;">
+                    FINAL STANDINGS (#4 & ABOVE)
+                  </span>
+                  <span class="font-label-sm" style="color:var(--ink-muted);">
+                    ${tableEntries.length} CONTESTANT${tableEntries.length === 1 ? '' : 'S'}
+                  </span>
                 </div>
               `
-            : `
-                <div style="padding:0.35rem 0.7rem;border-radius:0.45rem;background:var(--success-bg);border:1px solid rgba(21,128,61,0.3);color:#14532d;text-align:center;">
-                  <div style="font-size:12px;font-weight:800;">
-                    ✓ ${entry.correctCount}${safeTotalQ > 0 ? ` / ${safeTotalQ}` : ''} Correct
-                  </div>
-                  ${
-                    safeTotalQ > 0
-                      ? `<div style="font-size:10px;opacity:0.85;">${accuracyPct}% accuracy</div>`
-                      : ''
-                  }
-                </div>
-              `;
+              : ''
+          }
+          <div class="standings-table-card">
+            ${tableEntries
+              .map((entry) =>
+                renderFinaleTableRowHtml(entry, safeTotalQ, topScoreVal, {
+                  isSelf: Boolean(highlightParticipantId && entry.participant.id === highlightParticipantId),
+                  isNewlyRevealed: Boolean(latestAnimateId && entry.participant.id === latestAnimateId),
+                })
+              )
+              .join('')}
+          </div>
+        </div>
+      `
+      : '';
 
-          return `
-            <div class="finale-row ${rankClass} ${selfClass} ${animClass}" data-finale-pid="${escapeHtml(p.id)}">
-              <div style="display:flex;align-items:center;gap:0.85rem;min-width:0;flex:1;">
-                <div class="font-serif" style="width:2.75rem;height:2.75rem;border-radius:0.5rem;background:${badgeBg};color:${badgeColor};border:1px solid ${isFirst ? '#f59e0b' : 'var(--border)'};display:flex;align-items:center;justify-content:center;font-weight:800;font-size:${isFirst || isSecond || isThird ? '1.35rem' : '1rem'};flex-shrink:0;">
-                  ${medalLabel}
-                </div>
-                <div style="min-width:0;">
-                  <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
-                    <span class="font-serif" style="font-size:${isFirst ? '1.2rem' : '1.02rem'};font-weight:800;color:var(--ink);">
-                      ${escapeHtml(p.name)}
-                    </span>
-                    ${
-                      isFirst
-                        ? `<span style="font-size:10px;font-weight:800;padding:0.15rem 0.5rem;border-radius:9999px;background:#f59e0b;color:#000000;text-transform:uppercase;letter-spacing:0.05em;">CHAMPION</span>`
-                        : ''
-                    }
-                    ${
-                      entry.tiedCount > 1
-                        ? `<span style="font-size:10px;font-weight:700;padding:0.12rem 0.45rem;border-radius:9999px;background:var(--cream-chip);color:var(--crimson);border:1px solid #ebd0a2;">TIED #${entry.rank}</span>`
-                        : ''
-                    }
-                    ${
-                      isSelf
-                        ? `<span style="font-size:10px;font-weight:800;padding:0.12rem 0.45rem;border-radius:9999px;background:var(--crimson);color:#ffffff;">YOU</span>`
-                        : ''
-                    }
-                  </div>
-                  <div style="font-size:11px;color:var(--ink-muted);margin-top:2px;">
-                    ${escapeHtml(p.teamName)}
-                  </div>
-                </div>
-              </div>
-
-              <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
-                ${correctBadgeHtml}
-
-                <div style="text-align:right;min-width:4.5rem;">
-                  <div class="font-serif" style="font-size:${isFirst ? '1.5rem' : '1.25rem'};font-weight:800;color:var(--crimson);line-height:1;">
-                    ${entry.score}
-                  </div>
-                  <div class="font-label-sm" style="font-size:9px;color:var(--ink-muted);margin-top:2px;">POINTS</div>
-                </div>
-              </div>
-            </div>
-          `;
-        })
-        .join('')}
+  return `
+    ${spotlightHtml}
+    ${stepperHtml}
+    <div class="finale-stage-list">
+      ${podiumHtml}
+      ${tableHtml}
     </div>
   `;
 }

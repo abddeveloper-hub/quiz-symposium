@@ -72,14 +72,28 @@ function getParticipantRoundStatus(participantId, state, currentQuestion, awardM
     };
   }
   return {
-    label: `✓ Answered (${((resp.deltaMs || 0) / 1000).toFixed(2)}s)`,
+    label: '✓ Answered',
     bg: '#fffbeb',
     color: '#b45309',
     border: '#fcd34d',
   };
 }
 
-function renderPodiumCard(participant, rank, state, currentQuestion, awardMap) {
+function getRankRevealAnimation(rank, total, isRevealed) {
+  if (!isRevealed || total <= 0) {
+    return { animClass: 'fade-in-slide', animStyle: '' };
+  }
+  const stepMs = total <= 8 ? 260 : Math.max(100, Math.floor(2400 / total));
+  const reverseIndex = Math.max(0, total - rank);
+  const delayMs = reverseIndex * stepMs;
+  const animClass = rank === 1 ? 'rank-reveal-first' : 'rank-reveal-enter';
+  return {
+    animClass,
+    animStyle: `animation-delay:${delayMs}ms;`,
+  };
+}
+
+function renderPodiumCard(participant, rank, state, currentQuestion, awardMap, totalParticipants) {
   const isFirst = rank === 1;
   const isSecond = rank === 2;
 
@@ -97,9 +111,10 @@ function renderPodiumCard(participant, rank, state, currentQuestion, awardMap) {
     : 'background:#92400e;color:#ffffff;width:3.25rem;height:3.25rem;font-size:1.25rem;';
 
   const roundBadge = getParticipantRoundStatus(participant.id, state, currentQuestion, awardMap);
+  const { animClass, animStyle } = getRankRevealAnimation(rank, totalParticipants, state.status === 'REVEALED');
 
   return `
-    <div class="podium-card rank-${rank} podium-rank-${rank} fade-in-slide">
+    <div class="podium-card rank-${rank} podium-rank-${rank} ${animClass}"${animStyle ? ` style="${animStyle}"` : ''}>
       <div class="podium-bar" style="${barStyle}">
         ${isFirst ? `<span style="display:inline-flex;align-items:center;gap:0.3rem;">${ICONS.crown} ${badgeTitle}</span>` : badgeTitle}
       </div>
@@ -458,7 +473,7 @@ function render(state, currentQuestion) {
         </div>
 
         <div class="podium-grid">
-          ${podiumCandidates.map((p, idx) => renderPodiumCard(p, idx + 1, state, currentQuestion, awardMap)).join('')}
+          ${podiumCandidates.map((p, idx) => renderPodiumCard(p, idx + 1, state, currentQuestion, awardMap, sortedParticipants.length)).join('')}
         </div>
       </section>
     `;
@@ -479,8 +494,11 @@ function render(state, currentQuestion) {
                   const rank = idx + 4;
                   const pct = topScore > 0 ? Math.max(4, Math.round(((p.score || 0) / topScore) * 100)) : 0;
                   const roundStatus = getParticipantRoundStatus(p.id, state, currentQuestion, awardMap);
+                  const rowAnim = state.status === 'REVEALED'
+                    ? getRankRevealAnimation(rank, sortedParticipants.length, true)
+                    : { animClass: '', animStyle: '' };
                   return `
-                    <div class="standings-row">
+                    <div class="standings-row${rowAnim.animClass ? ' ' + rowAnim.animClass : ''}"${rowAnim.animStyle ? ` style="${rowAnim.animStyle}"` : ''}>
                       <div class="font-serif" style="width:2.35rem;height:2.35rem;border-radius:0.375rem;background:var(--cream);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--crimson);font-size:0.9rem;">
                         #${rank}
                       </div>

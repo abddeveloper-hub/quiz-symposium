@@ -665,8 +665,6 @@ function renderArenaView(state, currentQuestion) {
         const isSelected = selectedOptionId === opt.id;
         const isCorrectOpt = isRevealed && opt.id === currentQuestion?.correctOptionId;
         const isWrongOpt = isRevealed && isSelected && opt.id !== currentQuestion?.correctOptionId;
-        const isSelectedCorrect = !isRevealed && isSelected && opt.id === currentQuestion?.correctOptionId;
-        const isSelectedWrong = !isRevealed && isSelected && opt.id !== currentQuestion?.correctOptionId;
         const isDisabled = state.status !== 'LIVE' || isAnswered;
 
         let classes = 'option-card';
@@ -675,10 +673,8 @@ function renderArenaView(state, currentQuestion) {
           if (isCorrectOpt) classes += ' correct';
           else if (isWrongOpt) classes += ' wrong';
           else classes += ' dimmed';
-        } else if (isSelectedCorrect) {
-          classes += ' accepted-correct';
-        } else if (isSelectedWrong) {
-          classes += ' rejected-wrong';
+        } else if (isSelected) {
+          classes += ' selected';
         } else if (isDisabled) {
           classes += ' disabled';
         }
@@ -688,10 +684,8 @@ function renderArenaView(state, currentQuestion) {
           rightIcon = `<div class="option-status-icon" style="background:#ffffff;color:var(--success);">${ICONS.check}</div>`;
         } else if (isRevealed && isWrongOpt) {
           rightIcon = `<div class="option-status-icon" style="background:var(--crimson);color:#ffffff;">${ICONS.x}</div>`;
-        } else if (isSelectedCorrect) {
-          rightIcon = `<div class="option-status-icon" style="background:var(--success);color:#ffffff;">${ICONS.check}</div>`;
-        } else if (isSelectedWrong) {
-          rightIcon = `<div class="option-status-icon" style="background:var(--crimson);color:#ffffff;">${ICONS.x}</div>`;
+        } else if (!isRevealed && isSelected) {
+          rightIcon = `<div class="option-status-icon" style="background:var(--crimson);color:#ffffff;">${ICONS.check}</div>`;
         }
 
         const badgeLabel = isShuffled ? String(displayIdx + 1) : escapeHtml(opt.id);
@@ -710,41 +704,23 @@ function renderArenaView(state, currentQuestion) {
 
     let bannerHtml = '';
     if (isAnswered && !isRevealed) {
-      const isSelectedCorrect = selectedOptionId === currentQuestion?.correctOptionId;
       const choiceText = isShuffled
         ? `&ldquo;${escapeHtml(selectedOptObj?.text || selectedOptionId)}&rdquo;`
         : `Option ${escapeHtml(selectedOptionId)}`;
-      if (isSelectedCorrect) {
-        bannerHtml = `
-          <div class="fade-in-slide" style="padding:1rem 1.25rem;border-radius:0.65rem;border:1.5px solid var(--success);background:var(--success-bg);color:#14532d;display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
-            <div style="display:flex;align-items:center;gap:0.65rem;">
-              <span style="color:var(--success);display:flex;">${ICONS.checkCircle}</span>
-              <div style="font-size:0.88rem;line-height:1.4;">
-                <strong>Answer Accepted! ${choiceText} is Correct.</strong>
-                <div style="font-size:0.78rem;opacity:0.9;">Locked in &mdash; ${state.speedBonusEnabled !== false ? 'base points + speed bonus (+10/+8/+6/+4/+3/+1)' : 'points and winner'} will finalize when the timer finishes.</div>
-              </div>
+      bannerHtml = `
+        <div class="fade-in-slide" style="padding:1rem 1.25rem;border-radius:0.65rem;border:1.5px solid var(--crimson);background:var(--cream);color:var(--ink);display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:0.65rem;">
+            <span style="color:var(--crimson);display:flex;">${ICONS.checkCircle}</span>
+            <div style="font-size:0.88rem;line-height:1.4;">
+              <strong>Answer Submitted &amp; Locked In (${choiceText})</strong>
+              <div style="font-size:0.78rem;color:var(--ink-muted);">Your choice cannot be changed. The official answer and points will be revealed once the round ends.</div>
             </div>
-            <span class="font-label-sm" style="color:var(--success);font-weight:800;">
-              +${((existingResponse?.deltaMs || 0) / 1000).toFixed(2)}s
-            </span>
           </div>
-        `;
-      } else {
-        bannerHtml = `
-          <div class="fade-in-slide" style="padding:1rem 1.25rem;border-radius:0.65rem;border:1.5px solid var(--crimson);background:var(--crimson-tint);color:#7a0014;display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
-            <div style="display:flex;align-items:center;gap:0.65rem;">
-              <span style="color:var(--crimson);display:flex;">${ICONS.alert}</span>
-              <div style="font-size:0.88rem;line-height:1.4;">
-                <strong>Not the correct answer.</strong>
-                <div style="font-size:0.78rem;opacity:0.92;">Your choice (${choiceText}) cannot be changed. The correct answer will be shown after the timer finishes.</div>
-              </div>
-            </div>
-            <span class="font-label-sm" style="color:var(--crimson);font-weight:800;">
-              LOCKED
-            </span>
-          </div>
-        `;
-      }
+          <span class="font-label-sm" style="color:var(--crimson);font-weight:800;">
+            LOCKED
+          </span>
+        </div>
+      `;
     } else if (isRevealed) {
       const boxBg = isCorrect ? 'var(--success-bg)' : isWrong ? 'var(--crimson-tint)' : '#ffffff';
       const boxBorder = isCorrect ? 'var(--success)' : isWrong ? 'var(--crimson)' : 'var(--border)';

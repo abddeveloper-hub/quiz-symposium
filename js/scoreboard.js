@@ -83,7 +83,7 @@ function getRankRevealAnimation(rank, total, isRevealed) {
   if (!isRevealed || total <= 0) {
     return { animClass: 'fade-in-slide', animStyle: '' };
   }
-  const stepMs = total <= 8 ? 260 : Math.max(100, Math.floor(2400 / total));
+  const stepMs = total <= 8 ? 750 : Math.max(350, Math.floor(6000 / total));
   const reverseIndex = Math.max(0, total - rank);
   const delayMs = reverseIndex * stepMs;
   const animClass = rank === 1 ? 'rank-reveal-first' : 'rank-reveal-enter';

@@ -503,6 +503,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+  overflow-x: hidden;
 }
 
 @media (min-width: 768px) {
@@ -735,14 +736,14 @@ button {
 /* Admin Layout Grids */
 .admin-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.5rem;
   align-items: start;
 }
 
 @media (min-width: 1024px) {
   .admin-grid {
-    grid-template-columns: 7fr 5fr;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
   }
 }
 
@@ -750,6 +751,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+  min-width: 0;
 }
 
 .admin-panel {
@@ -757,6 +759,8 @@ button {
   border: 1px solid var(--border);
   border-radius: 0.75rem;
   padding: 1.25rem;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .admin-answer-box {

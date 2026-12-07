@@ -281,12 +281,12 @@ function renderLiveTabHtml(state, currentQuestion) {
       .map((opt) => {
         const isCorrect = opt.id === currentQuestion.correctOptionId;
         return `
-          <div style="padding:0.65rem 0.75rem;border-radius:0.375rem;border:1px solid ${isCorrect ? 'var(--success)' : 'var(--border)'};background:${isCorrect ? 'var(--success-bg)' : 'var(--cream-soft)'};color:${isCorrect ? '#14532d' : 'var(--ink)'};font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:0.5rem;font-weight:${isCorrect ? '700' : '500'};">
+          <div style="padding:0.65rem 0.75rem;border-radius:0.375rem;border:1px solid ${isCorrect ? 'var(--success)' : 'var(--border)'};background:${isCorrect ? 'var(--success-bg)' : 'var(--cream-soft)'};color:${isCorrect ? '#14532d' : 'var(--ink)'};font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:0.5rem;font-weight:${isCorrect ? '700' : '500'};min-width:0;">
             <div style="display:flex;align-items:center;gap:0.5rem;min-width:0;">
               <span style="width:1.5rem;height:1.5rem;border-radius:0.25rem;display:flex;align-items:center;justify-content:center;font-family:var(--font-serif);font-weight:700;flex-shrink:0;background:${isCorrect ? 'var(--success)' : 'var(--cream)'};color:${isCorrect ? '#ffffff' : 'var(--crimson)'};border:${isCorrect ? 'none' : '1px solid var(--border)'};">
                 ${escapeHtml(opt.id)}
               </span>
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(opt.text)}</span>
+              <span dir="auto" style="line-height:1.35;word-break:break-word;">${escapeHtml(opt.text)}</span>
             </div>
             ${isCorrect ? '<span style="font-size:10px;font-weight:800;padding:0.15rem 0.4rem;border-radius:0.25rem;background:var(--success);color:#ffffff;flex-shrink:0;">✓</span>' : ''}
           </div>
@@ -514,8 +514,8 @@ function renderLiveTabHtml(state, currentQuestion) {
           .map((q, idx) => {
             const isCurr = idx === state.currentQuestionIndex;
             return `
-              <div style="padding:0.55rem 0.75rem;border-radius:0.375rem;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:0.5rem;border:1px solid ${isCurr ? 'var(--crimson)' : 'var(--border)'};background:${isCurr ? 'var(--crimson-tint)' : 'var(--cream-soft)'};color:${isCurr ? '#7a0014' : 'var(--ink)'};font-weight:${isCurr ? '700' : '500'};">
-                <button type="button" data-broadcast-idx="${idx}" class="font-serif" style="flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:none;background:transparent;color:inherit;font-weight:inherit;cursor:pointer;padding:0;" title="Switch to this question">
+              <div style="padding:0.65rem 0.75rem;border-radius:0.375rem;font-size:12px;display:flex;align-items:flex-start;justify-content:space-between;gap:0.65rem;border:1px solid ${isCurr ? 'var(--crimson)' : 'var(--border)'};background:${isCurr ? 'var(--crimson-tint)' : 'var(--cream-soft)'};color:${isCurr ? '#7a0014' : 'var(--ink)'};font-weight:${isCurr ? '700' : '500'};min-width:0;">
+                <button type="button" data-broadcast-idx="${idx}" dir="auto" class="font-serif" style="flex:1;min-width:0;text-align:left;line-height:1.4;word-break:break-word;white-space:normal;border:none;background:transparent;color:inherit;font-weight:inherit;cursor:pointer;padding:0;" title="Switch to this question">
                   #${idx + 1}: ${escapeHtml(q.text)}
                 </button>
                 <div style="display:flex;align-items:center;gap:0.35rem;flex-shrink:0;">
